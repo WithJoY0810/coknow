@@ -1,0 +1,23 @@
+{
+  "name": "coknow",
+  "version": "0.1.0",
+  "private": true,
+  "description": "同知 · 学生团队的工作交接助手",
+  "type": "module",
+  "engines": {
+    "node": ">=22.14"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "team": "node server.mjs --team",
+    "test": "node --test test/*.test.mjs",
+    "test:ui": "playwright test",
+    "check": "npm test && npm run test:ui"
+  },
+  "dependencies": {
+    "fflate": "0.8.2"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}

@@ -1,0 +1,113 @@
+import {test,expect} from '@playwright/test'
+import { zipSync, strToU8 } from 'fflate'
+import {mkdtemp, rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {start} from '../test/host.mjs'
+let app,dir
+const button=(page,name)=>page.getByRole('button',{name,exact:true})
+const click=(page,name)=>button(page,name).click()
+
+test.beforeEach(async({page})=>{
+  dir=await mkdtemp(join(tmpdir(),'coknow-browser-'))
+  app=await start({port:0,dir})
+  await page.goto(app.url)
+})
+test.afterEach(async()=>{
+  await app.stop()
+  await rm(dir,{force:true,recursive:true})
+})
+test('从发现旁白不一致，到分别确认 PPT、视频够用',async({page})=>{
+  await expect(page.getByText('提交即占位。',{exact:false}).first()).toBeVisible()
+  await click(page,'核对旁白')
+  await click(page,'采用当前规则')
+  await click(page,'保存讲解稿')
+  await expect(button(page,'核对旁白')).toHaveCount(0)
+  await click(page,'核对截图')
+  await click(page,'确认够用')
+  await expect(page.getByText('已确认',{exact:true}).first()).toBeVisible()
+  await click(page,'模拟录屏到达')
+  await click(page,'核对录屏')
+  await click(page,'仅标为收到')
+  await expect(page.getByText('已收到',{exact:true})).toBeVisible()
+  await click(page,'核对录屏')
+  await click(page,'确认够用')
+  await expect(page.getByText('本次交接已完成',{exact:true})).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('本次交接已完成',{exact:true})).toBeVisible()
+})
+test('未确认的私人原文留在浏览器，发送前能修正，收件人可核对，撤回后消失',async({page})=>{
+  const posts=[]
+  page.on('request',r=>{if(r.method()==='POST')posts.push(r.postData())})
+  await click(page,'个人 AI')
+  await page.getByLabel('个人 AI 片段').fill('私人记录不可分享\n建议接口返回 pending')
+  await click(page,'提取候选')
+  await page.getByLabel('拟共享内容').fill('请核对 pending')
+  await page.getByLabel('接收人').selectOption('bing')
+  await page.getByLabel('用途').fill('联调')
+  await click(page,'预览共享')
+  expect(posts).toHaveLength(0)
+  await click(page,'确认发送')
+  await expect(page.getByText('请核对 pending',{exact:true})).toBeVisible()
+  expect(posts.join('')).not.toContain('私人记录不可分享')
+  await click(page,'撤回分享')
+  await click(page,'确认撤回')
+  await expect(page.getByText('请核对 pending',{exact:true})).toHaveCount(0)
+})
+test('支持导入未见过的 DOCX 讲解稿，同步产生新用途',async({page})=>{
+  const data=zipSync({'word/document.xml':strToU8('<w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>附录需要性能测试截图。</w:t></w:r></w:p></w:body></w:document>')})
+  await click(page,'添加资料')
+  const modal=page.getByRole('dialog')
+  await modal.locator('input[type=file]').setInputFiles({name:'附录说明.docx',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',buffer:Buffer.from(data)})
+  await modal.getByLabel('资料类型').selectOption('script')
+  await expect(modal.locator('textarea')).toHaveValue(/附录需要/)
+  await click(page,'分享给项目')
+  await click(page,'交接台')
+  await expect(page.getByText('附录',{exact:true})).toBeVisible()
+})
+test('切换到项目负责人后，可以变更录制条件，手机没有横向裁切',async({page})=>{
+  await page.setViewportSize({width:390,height:844})
+  await click(page,'切换成员')
+  await click(page,'陈一舟 · 项目负责人')
+  await click(page,'项目设置')
+  await page.getByLabel('允许分段录制').uncheck()
+  await click(page,'保存项目设置')
+  await click(page,'切换成员')
+  await click(page,'林夏 · 答辩材料')
+  await click(page,'交接台')
+  await expect(page.getByText('开场可以先录',{exact:false})).toHaveCount(0)
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})
+
+test('试用模式下两位独立成员共享真实附件，反馈需明确选择后才发送',async({browser})=>{
+  await app.stop()
+  app=await start({port:0,dir,demo:false})
+  const provider=await browser.newPage()
+  const receiver=await browser.newPage({viewport:{width:390,height:844}})
+  try{
+    for(const [p,id] of [[provider,'yi'],[receiver,'ding']]){
+      await p.goto(app.url)
+      await p.getByLabel('个人访问码').fill(app.keys[id])
+      await click(p,'进入项目')
+      await expect(button(p,'切换成员')).toHaveCount(0)
+    }
+    await click(receiver,'新增需求')
+    await receiver.getByLabel('拿来做什么').fill('补充答辩结尾')
+    await receiver.getByLabel('匹配关键词').fill('报名')
+    await click(receiver,'添加需求')
+    await click(provider,'添加资料')
+    await provider.locator('input[type=file]').setInputFiles({name:'报名.png',mimeType:'image/png',buffer:await provider.screenshot()})
+    await click(provider,'分享给项目')
+    await expect(provider.getByText('报名.png',{exact:true})).toBeVisible()
+    await button(receiver,'刷新项目').click()
+    await click(receiver,'核对截图')
+    await expect(receiver.getByAltText('共享图片')).toBeVisible()
+    await receiver.getByLabel('核对备注').fill('可以用于答辩结尾')
+    await receiver.getByLabel('将本次判断和备注发给分享人').check()
+    await click(receiver,'确认够用')
+    await expect(receiver.getByText('本次交接已完成',{exact:true})).toBeVisible()
+    await click(provider,'刷新项目')
+    await click(provider,'交接台')
+    await expect(provider.getByText(/可以用于答辩结尾/).first()).toBeVisible()
+  } finally {await provider.close();await receiver.close()}
+})

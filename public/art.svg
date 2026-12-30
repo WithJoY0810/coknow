@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 345 190" fill="none">
+<defs>
+  <linearGradient id="s" x2=".5" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#e6f4ef"/></linearGradient>
+  <linearGradient id="m" x2=".35" y2="1"><stop stop-color="#4eaf92"/><stop offset="1" stop-color="#18705f"/></linearGradient>
+  <pattern id="p" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#72b59a" opacity=".55"/></pattern>
+  <filter id="b"><feGaussianBlur stdDeviation="8"/></filter>
+</defs>
+<ellipse cx="202" cy="100" rx="141" ry="86" fill="url(#p)"/>
+<ellipse cx="179" cy="157" rx="107" ry="10" fill="#19634e" opacity=".17" filter="url(#b)"/>
+<path d="M36 95c36-60 105-99 201-67s98 108-19 119c-134 12-216-3-182-52Z" stroke="#74b597" stroke-dasharray="4 5"/>
+<g transform="translate(85 27) rotate(-11 50 65)">
+<rect x="2" y="5" width="94" height="121" rx="10" fill="#b2d6c3"/>
+<rect width="94" height="121" rx="10" fill="url(#s)" stroke="#89bca8"/>
+<rect x="12" y="13" width="70" height="56" rx="5" fill="#c8e8dc"/>
+<circle cx="63" cy="29" r="8" fill="#fff4b3"/>
+<path d="m12 55 20-20 20 20 11-10 19 14v6a4 4 0 01-4 4H16a4 4 0 01-4-4Z" fill="#67b59a"/>
+<path d="M15 83H68M15 93H45m-30 10h43" stroke="#96bbaa" stroke-width="4" stroke-linecap="round"/>
+</g>
+<g transform="translate(161 50) rotate(9 65 52)">
+<rect y="5" width="129" height="95" rx="12" fill="#145548"/>
+<rect width="129" height="95" rx="12" fill="url(#m)" stroke="#166856"/>
+<path d="M11 12h107M11 83h107" stroke="#c0eadb" stroke-width="5" stroke-dasharray="8 7"/>
+<circle cx="65" cy="47" r="22" fill="#f7fbf5"/>
+<path d="M60 37q0-1 2 0l14 9q2 1 0 2l-14 9q-2 1-2 0Z" fill="#238369"/>
+</g>
+<circle cx="157" cy="126" r="21" fill="#b6e38b" stroke="#f1fcf3" stroke-width="4"/>
+<path d="m148 126 6 6 11-12" stroke="#185e50" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M277 15q0 14 13 14-13 0-13 14 0-14-13-14 13 0 13-14M61 115q0 10 10 10-10 0-10 10 0-10-10-10 10 0 10-10" fill="#38957a"/>
+<circle cx="78" cy="37" r="5" fill="#e6b35c"/>
+</svg>
