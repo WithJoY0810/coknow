@@ -2,7 +2,7 @@
 import {readFileSync,writeFileSync,mkdirSync,cpSync,existsSync} from 'node:fs'
 const read=p=>readFileSync(p,'utf8')
 const assets={}
-for(const file of ['index.html','app.js','style.css','art.js','guide-art.js','files.js','word.js','mark.svg','art.svg']){
+for(const file of ['index.html','app.js','style.css','art.js','guide-art.js','files.js','evidence.js','word.js','mark.svg','art.svg']){
   const ext=file.split('.').pop()
   const type={js:'text/javascript',html:'text/html',svg:'image/svg+xml',css:'text/css'}[ext]
   assets[file==='index.html'?'/':'/'+file]=[type,read('public/'+file)]

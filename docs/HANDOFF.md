@@ -2,12 +2,13 @@
 
 ## 版本与提交
 
-当前版本 **0.6.2**，工作分支 `feat/product-ui`。基准为 `feat/coknow-workspace` 上的 `693972cbb7a88ffe8a55bc567c98046d94d1010d`。本文件与各阶段实现一起提交，精确的最新提交用 `git log -1 --format="%H %s"` 读取。
+当前版本 **0.6.3**，工作分支 `feat/product-ui`。基准为 `feat/coknow-workspace` 上的 `693972cbb7a88ffe8a55bc567c98046d94d1010d`。本文件与各阶段实现一起提交，精确的最新提交用 `git log -1 --format="%H %s"` 读取。
 
 | 版本 | 实现提交 |
 |---|---|
 | 0.6.1 | [12ac076](https://github.com/WithJoY0810/coknow/commit/12ac07617b1b3e70648917e99b7b8e40df52353a) · feat(ui): unify workspace and handoff layouts for v0.6.1 |
-| 0.6.2 | HEAD · feat(ux): guide first handoff and recover failed actions for v0.6.2 |
+| 0.6.2 | [afda05f](https://github.com/WithJoY0810/coknow/commit/afda05f8cb9c5f290bb82f99359e1f88f2f928ac) · feat(ux): guide first handoff and recover failed actions for v0.6.2 |
+| 0.6.3 | HEAD · feat(evidence): explain rule matches and reversible reviews for v0.6.3 |
 
 ## 已实现与修改范围
 
@@ -15,6 +16,7 @@
 
 - 0.6.1 更新 `public/app.js`、`public/art.js`、`public/mark.svg`、`public/index.html`、`public/style.css` 的入口、导航、交接台与响应式设计。修正 `server.mjs` 和 `local.mjs` 的显式关闭流程。新增 `test/lifecycle.test.mjs` 和 `e2e/layout.spec.mjs`。
 - 0.6.2 修改 `public/app.js` 与 `public/style.css`，新增 `e2e/local-app.mjs` 和 `e2e/onboarding.spec.mjs`，覆盖首用、邀请、附件和异常恢复。
+- 0.6.3 修改 `src/flow.mjs`、`public/app.js`、`public/files.js`、`public/style.css`，新增 `public/evidence.js`、`test/evidence.test.mjs`、`e2e/evidence.spec.mjs`。同步 `build.mjs`、`local.mjs`、`server.mjs` 的静态资源清单。
 - 各阶段同步 `package.json`、`package-lock.json` 的版本和 `docs/DEVELOPMENT.md`、`docs/CHANGELOG.md`、本文件。各次精确文件列表可用 `git show --stat <提交号>` 查看。
 
 ## 当前架构
@@ -31,7 +33,8 @@
 |---|---:|---:|---|
 | 0.6.1 | 23/23 | 7/7 | 通过 |
 | 0.6.2 | 23/23 | 10/10 | 通过 |
+| 0.6.3 | 28/28 | 14/14 | 通过 |
 
-**待解决**　涉及同一段原文的并发编辑仍需本人合并。未部署到生产环境，独立示例只用于体验。
+**待解决**　未在本机运行真实 Ollama。接口测试只验证交互与授权。规则只支持特定明确句式，未解析图片或视频内容。
 
-**建议下一步**　在 0.6.3 区分规则和模型，逐项展示证据，允许撤销人工判断。
+**建议下一步**　在 0.6.4 做多账号定向交接、进展和可见性回归。

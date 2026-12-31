@@ -478,3 +478,30 @@ dialog form>footer {position:sticky;bottom:-24px;padding:12px 0 20px;margin:0 0 
   #error:not(:empty) {top:60px}
   dialog form>footer {bottom:calc(-22px - var(--safe));padding-bottom:calc(18px + var(--safe));margin-bottom:calc(-18px - var(--safe))}
 }
+
+/* Actual sources, automated checks and member decisions */
+.engine {display:flex;align-items:center;gap:7px}
+.worklog .engine {margin:2px 0 6px}
+.proof {display:grid;gap:9px;padding-block:10px;border-top:1px solid var(--line)}
+.proof .spread button,.last-review button {flex:none}
+.proof .quote {max-height:148px}
+.explain-row {text-align:left;padding:8px 6px;justify-content:space-between}
+.match-proof {border-left:3px solid #7cc8b1;padding:11px 14px;background:#f5faf8;border-radius:0 9px 9px 0}
+.match-proof p {color:var(--ink);margin:3px 0}
+.last-review,.method,.candidate-source,.model-state {display:flex;align-items:center;gap:10px}
+.last-review {padding:10px 0;border-block:1px solid var(--line)}
+.method {margin-top:16px;align-items:start}
+.method svg {color:var(--green);margin-top:3px}
+.method p {font-size:13px;margin-top:4px}
+.candidate-source {color:var(--muted);flex-wrap:wrap;gap:4px}
+.candidate-source button {min-height:29px;font-size:12px;padding:2px 6px}
+.model-state:empty {display:none}
+.model-state {color:var(--green);font-size:13px}
+dialog .diff {overflow-wrap:anywhere}
+[data-act=adopt],[data-act=undo-adopt] {flex:none}
+form[data-do=edit] textarea {min-height:148px}
+form[data-do=edit] .eyeline {color:var(--amber)}
+
+dialog form:has(.proof)>footer {position:static}
+.proof>details .quote,.more>.quote {margin-top:10px}
+dialog {scroll-padding:72px 0 86px}

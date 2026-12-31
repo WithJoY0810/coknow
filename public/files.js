@@ -31,9 +31,14 @@ export async function parseFile(file) {
   return {title:name,content:'',kind:mime.startsWith('image')?'image':mime.startsWith('video')?'video':'text',
     file:{mime,data}}
 }
-export function excerpt(content) {
+export function excerptChoice(content){
   const lines=content.split(/[\n。！？]/).map(s=>s.trim()).filter(Boolean)
-  return (lines.findLast(s=>/改为|调整|建议|确认|决定|需要|计划|接口|变更|影响/.test(s))||lines.at(-1)||'').slice(0,500)
+  const keyword=/改为|调整|建议|确认|决定|需要|计划|接口|变更|影响/
+  const line=lines.findLast(s=>keyword.test(s))||lines.at(-1)||''
+  return {content:line.slice(0,500),keyword:line.match(keyword)?.[0]||'',truncated:line.length>500}
+}
+export function excerpt(content){
+  return excerptChoice(content).content
 }
 export async function scan(directory) {
   const entries=[]

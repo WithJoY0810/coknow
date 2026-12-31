@@ -50,14 +50,25 @@ export function extract(content) {
   return results.slice(0,30)
 }
 
-export function match(target,item) {
+// Keep the explanation on the exact code path that admitted a candidate.
+function matchReason(target,item) {
   if(item.version!==target.version || target.kind!==item.kind ||
-     (target.build && target.build!==item.build)) return false
-  const hay=(item.title+' '+item.content).toLowerCase()
-  if(hay.includes(target.query.trim().toLowerCase()))return true
+     (target.build && target.build!==item.build))return null
+  if(target.id && item.forNeed===target.id && item.to===target.owner)return {by:'reply'}
+  const title=item.title.toLowerCase(),content=item.content.toLowerCase()
+  const locate=(word,by)=>title.includes(word)?{by,word,in:'title'}:content.includes(word)?{by,word,in:'content'}:null
+  const exact=locate(target.query.trim().toLowerCase(),'phrase')
+  if(exact)return exact
   const query=target.query.toLowerCase().replace(/一张|一段|完整|连续|页面|过程|操作|用于|相关|截图|录屏|图片|视频|演示|的/g,' ')
   const parts=query.match(/[\u4e00-\u9fff]{2}|[a-z0-9_-]{2,}/g) || []
-  return parts.some(word=>hay.includes(word))
+  for (const word of parts){
+    const partial=locate(word,'term')
+    if(partial)return partial
+  }
+  return null
+}
+export function match(target,item) {
+  return !!matchReason(target,item)
 }
 
 function signature(project,need) {
@@ -72,10 +83,7 @@ function tasksFor(s, who, items) {
   const unique=new Map([...manual,...auto].map(n=>[n.id,n]))
   return [...unique.values()].map(n=>{
     const target={...n,build:p.build}
-    const candidates=items.filter(i=>match(target,i)||(
-      i.forNeed===n.id && i.to===who && i.kind===n.kind && i.version===p.version &&
-      (!p.build || i.build===p.build)
-    )).reverse()
+    const candidates=items.filter(i=>match(target,i)).reverse()
     const previous=s.reviews.findLast(r=>r.id===n.id && r.owner===who && candidates.some(i=>i.id===r.item))
     let candidate=candidates[0]
     let status=candidate?'ready':'waiting'
@@ -85,7 +93,8 @@ function tasksFor(s, who, items) {
         status=previous.signature===signature(p,n)?'accepted':'recheck'
       } else if (previous.item===candidate?.id) status=previous.result
     }
-    return {...target,status,candidate,previous}
+    const evidence=candidate?matchReason(target,candidate):null
+    return {...target,status,candidate,previous,evidence}
   })
 }
 
@@ -95,13 +104,20 @@ function issues(s,who,items,tasks) {
   const conflicts=[]
   const rule=position(p.rule)
   const scripts=current.filter(i=>i.kind==='script' && i.owner===who)
-  for (const item of scripts) {
-    const mismatch=compareFacts(p.rule,item.content)
-    if(mismatch)conflicts.push({kind:'fact',item,...mismatch})
+  const ruleLines=p.rule.split(/[。\n；]/).map(line=>line.trim())
+  const reference=rule&&ruleLines.find(line=>position(line)===rule)
+  let compared=0
+  for(const item of scripts){
+    for(const fact of comparableFacts(p.rule,item.content)){
+      compared++
+      if(fact.different)conflicts.push({kind:'fact',item,field:fact.field,line:fact.line,expected:fact.expected})
+    }
   }
-  if(rule) for (const item of scripts) {
-    const line=item.content.split(/[。\n；]/).find(x=>position(x) && rule!==position(x))
-    if(line) conflicts.push({kind:'script',item,line})
+  if(reference)for(const item of scripts){
+    const lines=item.content.split(/[。\n；]/).map(x=>x.trim()).filter(x=>position(x))
+    compared+=lines.length
+    const line=lines.find(x=>rule!==position(x))
+    if(line)conflicts.push({kind:'script',item,line,reference})
   }
   const test=p.build && current.findLast(i=>i.kind==='test' && i.build===p.build &&
     (s.custom||i.owner==='bing'|| i.owner==='jia'))
@@ -117,7 +133,11 @@ function issues(s,who,items,tasks) {
   const opportunity=waiting?current.findLast(i=>i.kind==='text' && i.build===p.build &&
     Date.now()-(i.updated||i.created)<86400000 && /(?:会|准备|计划)完整跑一遍审批/.test(i.content) &&
     !/不可|不允许|禁止|取消|不会/.test(i.content)):undefined
-  return {conflicts,testResult,canStart,opportunity}
+  const checks={
+    scriptIds:scripts.map(i=>i.id),compared,rule:rule||null,
+    testId:test?.id||null,trace:trace?.[0]?.trim()||''
+  }
+  return {conflicts,testResult,canStart,opportunity,checks}
 }
 
 // All derived information must be calculated from the viewer's accessible evidence.
@@ -236,6 +256,14 @@ export function apply(state,who,action) {
         notify:action.notify===true && task.candidate.owner!==who})
       break
     }
+    case 'undo-review': {
+      const task=v.tasks.find(n=>n.id===action.id)
+      const last=task?.previous
+      check(last && task.candidate?.id===action.item && last.item===action.item &&
+        last.owner===who && last.at===action.at,'只能撤销自己对当前材料的最近一次判断')
+      s.reviews.splice(s.reviews.lastIndexOf(last),1)
+      break
+    }
     case 'sample':
       check(s.demo && !s.custom && who==='ding','仅演示接收者可模拟资料')
       return apply(s,'yi',{type:'add',item:{title:'报名提交到获批的连续录屏',kind:'video',
@@ -261,13 +289,17 @@ function facts(raw) {
   }
   return map
 }
-export function compareFacts(rules,script){
-  const ref=facts(rules)
-  for(const [field,entry] of facts(script)) {
+function comparableFacts(rules,script){
+  const ref=facts(rules),result=[]
+  for(const [field,entry] of facts(script)){
     const target=ref.get(field)
-    if(target && entry && entry.val!==target.val)
-      return {line:entry.line,expected:target.line,field}
+    if(target&&entry)result.push({line:entry.line,expected:target.line,field,different:entry.val!==target.val})
   }
+  return result
+}
+export function compareFacts(rules,script){
+  const first=comparableFacts(rules,script).find(f=>f.different)
+  if(first)return {line:first.line,expected:first.expected,field:first.field}
 }
 export function workspace(name,goal='',rule='',displayName='我') {
   const data=fresh(false)

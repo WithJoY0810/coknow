@@ -24,7 +24,7 @@ export async function serve({dir=join(root,'.local','workspace'),port=4173,sugge
   const dest=k=>join(dir,Buffer.from(k).toString('base64url')+'.bin')
   const BUCKET={put:(k,v)=>writeFileSync(dest(k),v),get:k=>existsSync(dest(k))?{body:readFileSync(dest(k))}:null,delete:k=>rmSync(dest(k),{force:true})}
   const assets={}
-  for(const file of ['index.html','app.js','style.css','art.js','guide-art.js','files.js','word.js','mark.svg','art.svg']){
+  for(const file of ['index.html','app.js','style.css','art.js','guide-art.js','files.js','evidence.js','word.js','mark.svg','art.svg']){
     assets[file==='index.html'?'/':'/'+file]=[{html:'text/html',js:'text/javascript',css:'text/css',svg:'image/svg+xml'}[file.split('.').pop()],readFileSync(join(root,'public',file))]
   }
   async function route(req,res){

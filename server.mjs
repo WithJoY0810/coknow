@@ -10,6 +10,7 @@ const resources=new Map([
   ['/',['public/index.html','text/html']],
   ['/app.js',['public/app.js','text/javascript']],
   ['/files.js',['public/files.js','text/javascript']],
+  ['/evidence.js',['public/evidence.js','text/javascript']],
   ['/style.css',['public/style.css','text/css']],
   ['/mark.svg',['public/mark.svg','image/svg+xml']],
   ['/art.svg',['public/art.svg','image/svg+xml']],

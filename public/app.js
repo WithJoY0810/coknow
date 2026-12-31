@@ -1,4 +1,5 @@
-import {parseFile,excerpt,scan,guessKind} from './files.js'
+import {parseFile,excerptChoice,scan} from './files.js'
+import {checkSummary,matchSummary,conflictName,testSummary,proposedEdit} from './evidence.js'
 const $=s=>document.querySelector(s)
 const app=$('#app'),modal=$('#modal')
 const esc=v=>String(v??'').replace(/[<>&"']/g,x=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[x]))
@@ -16,26 +17,26 @@ const tag=i=>`<span class="fileicon ${i}">${icon(i,21)}</span>`
 const opt=(o,v)=>Object.entries(o).map(([k,n])=>`<option value="${esc(k)}" ${k===v?'selected':''}>${esc(n)}</option>`).join('')
 const recipients=()=>Object.fromEntries(s.members.filter(m=>m.id!==s.me&&!m.left).map(m=>[m.id,m.name+' · '+m.role]))
 const field=(label,name,val='',placeholder='',optional=false)=>`<label>${esc(label)}<input name="${name}" value="${esc(val)}" placeholder="${esc(placeholder)}" ${optional?'':'required'}></label>`
-const area=(label,name,val='',placeholder='',optional=false)=>`<label>${esc(label)}<textarea name="${name}" placeholder="${esc(placeholder)}" ${optional?'':'required'}>${esc(val)}</textarea></label>`
+const area=(label,name,val='',placeholder='',optional=false)=>`<label>${esc(label)}<textarea aria-label="${esc(label)}" name="${name}" placeholder="${esc(placeholder)}" ${optional?'':'required'}>${esc(val)}</textarea></label>`
 const select=(label,name,o,v)=>`<label>${esc(label)}<select aria-label="${esc(label)}" name="${name}" required>${opt(o,v)}</select></label>`
 const submit=(caption,style='primary')=>`<button type="submit" class="${style}">${caption}</button>`
 const foot=(caption,other=btn('取消','close'))=>`<footer>${other}${submit(caption)}</footer>`
-let inFlight=false,booted=false
+let inFlight=false,booted=false,modelRequest=null
 let config,s,page='home',busy=false,timer,blob,stale=false,watcher=null,shareInput=null
 const headers=()=>({'X-Project':projectId,'Content-Type':'application/json','X-Demo-User':sessionStorage.demoUser||'ding',
   'Authorization':'Bearer '+(sessionStorage.access||'')})
 async function request(path,options){
   let res
   try {res=await fetch(path,options)}
-  catch {throw Error('连接失败，请检查网络或同知服务后重试')}
+  catch(e){if(e.name==='AbortError')throw e;throw Error('连接失败，请检查网络或同知服务后重试')}
   return res
 }
 async function readJSON(res){
   try{return await res.json()}
   catch{throw Error('服务返回了无法读取的内容，请稍后重试')}
 }
-async function api(path='/api/data',body) {
-  const res=await request(path,{method:body?'POST':'GET',headers:headers(),body:body?JSON.stringify(body):undefined})
+async function api(path='/api/data',body,signal) {
+  const res=await request(path,{method:body?'POST':'GET',headers:headers(),body:body?JSON.stringify(body):undefined,signal})
   if(res.status===401){
     watcher=null;stale=false;s=null;epoch++;close();clearNotice()
     if(config?.real){if(config.local)accessScreen();else signIn();throw Error('登录已过期，请重新登录')}
@@ -102,6 +103,7 @@ async function runCommand(button,work){
   }
 }
 function close(){
+  modelRequest?.abort()
   modal.close()
   modal.innerHTML=''
   if(blob) URL.revokeObjectURL(blob)
@@ -115,7 +117,8 @@ function popup(title,body,submitAction='') {
 }
 modal.addEventListener('cancel',e=>{
   e.preventDefault()
-  if(!busy && !inFlight)action('close').catch(warn)
+  if(modelRequest)close()
+  else if(!busy&&!inFlight)action('close').catch(warn)
 })
 async function change(action,msg='',goto=page){
   if(busy) throw Error('正在更新，请稍候')
@@ -154,6 +157,7 @@ async function load(reset=false){
 // Keep only this tab's unsaved text. Never store personal AI input in localStorage.
 function replaceSnapshot(data){
   const changes=[]
+  const previousSource=$('.candidate-source')?.firstChild?.textContent
   const term=$('#search')?.value
   const old=s
   if(s&&s.me===data.me){
@@ -164,6 +168,7 @@ function replaceSnapshot(data){
     }
   }
   s=data;stale=false;paint()
+  if(previousSource&&$('.candidate-source')&&changes.some(c=>c.name==='content'))$('.candidate-source').textContent=previousSource
   if(term&&$('#search')){$('#search').value=term;$('#results').innerHTML=results(term)}
   const conflicts=[]
   for(const change of changes){
@@ -365,9 +370,9 @@ function recommendation(){
   if(c) {
     if(c.kind==='test')return ['测试结果和规则对不上','同一版本的实测记录与名额规则不一致。先核对原始记录。',btn('查看实测记录','file','primary','',c.item.id)]
     const fact=c.kind==='fact'
-    return [fact?'「'+esc(c.field)+'」有两种写法':'讲解稿和报名规则有出入',
+    return [esc(conflictName(c)),
       fact?'讲解稿写着「'+esc(c.line)+'」，项目规则写着「'+esc(c.expected)+'」。':
-      '你写的是「'+esc(c.line.replace(/^.*[：:]/,''))+'」，规则是「'+esc(s.project.rule.replace(/^提交只代表申请，|。$/g,''))+'」。',
+      '你写的是「'+esc(c.line.replace(/^.*[：:]/,''))+'」，规则是「'+esc(c.reference.replace(/^提交只代表申请，|。$/g,''))+'」。',
       btn('核对旁白','script','primary','',c.item.id)]
   }
   if(i>=0){
@@ -388,12 +393,12 @@ function recommendation(){
     s.items.length?btn('写下需求','need','primary','plus'):btn('导入讲解稿','draft','primary','script')]
 }
 function historyRows(){
-  const count=s.items.filter(i=>i.version===s.project.version).length
-  const n=s.tasks.filter(n=>n.candidate).length
+  const {sources,matches,comparison,compared}=checkSummary(s)
+  const found=s.conflicts.length
   const evidence=[
-    ['file','核对项目资料',count+' 份适用资料 · '+ver(s.project),'浏览资料','nav','folder'],
-    [s.conflicts.length?'alert':'check',s.conflicts.length?'发现 '+s.conflicts.length+' 处差异':'检查讲解稿',s.conflicts.length?esc(s.conflicts[0].item.title)+' 与当前规则不一致':s.project.rule?(s.items.some(i=>i.kind==='script'&&i.owner===s.me&&i.version===s.project.version)?'未发现可识别的冲突':'等待导入讲解稿'):'项目规则尚未填写','查看依据','why',''],
-    ['link','匹配交接材料',n+' / '+s.tasks.length+' 项需求找到对应资料','查看需求','history','']
+    ['file','本版资料',sources.length+' 份可见资料 · '+ver(s.project),'浏览资料','nav','folder'],
+    [found?'alert':compared?'check':'clock',found?'发现 '+found+' 处差异':compared?'核对项目规则':'等待核对条件',esc(comparison),'查看规则依据','why',''],
+    ['link','匹配交接材料',s.tasks.length?matches+' / '+s.tasks.length+' 项需求有候选，是否够用由你确认':'暂时没有需要匹配的用途',s.tasks.length?'查看需求':'添加需求',s.tasks.length?'history':'need','']
   ]
   return evidence.map(([key,headline,summary,label,a,k])=>`<button class="step ${key}" data-act="${a}" data-key="${k}" title="${label}"><i>${I(key,16)}</i><span><strong>${headline}</strong><small>${summary}</small></span>${I('right',15)}</button>`).join('')
 }
@@ -413,7 +418,7 @@ function dashboard(){
     <span class="build">${ver(p)} <i></i> ${s.demo?'示例项目':s.custom?activeMembers().length+' 人协作':'小组项目'}</span></div>
   <section class="focus ${s.conflicts.length?'attention':''}" aria-label="当前建议">
     <div class="lead">
-      <div class="eyeline">${s.conflicts.length?I('alert',16)+' 需要你核对':I('flag',16)+' 下一步'}</div>
+      <div class="eyeline">${s.conflicts.length?I('alert',16)+' 规则检测 · 需要你核对':I('flag',16)+' 下一步'}</div>
       <h2>${head}</h2><p>${sub}</p>
       <div class="actions">${cta}${first?'':btn('查看依据','why','explain','info')}</div>
     </div>
@@ -441,7 +446,7 @@ function dashboard(){
     </div><div class="stack rail">
     ${first?`<section class="panel team-start"><h2>${hasPeers()?'和队友一起交接':'准备好邀请队友了？'}</h2>
       <p>${hasPeers()?'可以指定一位队友接收资料。':'可以先自己试用，再生成一次性邀请码。邀请前不需要公开个人资料。'}</p>
-      ${btn(hasPeers()?'查看项目成员':'邀请成员',hasPeers()?'members':'invite','outline','team')}</section>`:`<section class="panel worklog"><div class="spread"><h2>自动核对</h2>${actIcon('info','why','了解判断范围')}</div>${historyRows()}</section>`}
+      ${btn(hasPeers()?'查看项目成员':'邀请成员',hasPeers()?'members':'invite','outline','team')}</section>`:`<section class="panel worklog"><div class="spread"><h2>自动核对</h2>${btn('查看明细','why','plain','info')}</div><small class="engine">规则检测 · 不调用模型</small>${historyRows()}</section>`}
     <section class="panel conditions"><div class="spread"><h2>交付条件</h2>${btn('查看设置','nav','plain','','settings')}</div>
       <small>${ver(p)}${p.split?' · 允许分段录制':''}</small>
       <p>${esc(p.rule||'负责人可在项目设置中填写需要核对的规则。')}</p>
@@ -467,18 +472,39 @@ function results(q){
     ${btn('添加第一份资料','add','outline','plus')}</div>`
   return [...s.items].reverse().filter(i=>[i.title,i.content,member(i.owner).name,i.purpose].join(' ').toLowerCase().includes(q.toLowerCase())).map(fileRow).join('')||`<div class="empty">没有找到相符资料${btn('清空搜索','clear-search','plain')}</div>`
 }
+function setCandidate(text,source){
+  const form=$('[data-do=preview]')
+  const box=form.elements.content
+  const before=box.value
+  const status=form.querySelector('.candidate-source')
+  const previous=status.firstChild?.textContent||''
+  box.value=text
+  status.textContent=source
+  if(before!==text){
+    status.insertAdjacentHTML('beforeend',btn('撤销提取','undo-excerpt','plain','undo'))
+    form.undoChoice=()=>{box.value=before;status.textContent=previous;box.focus()}
+  }
+  box.oninput=()=>{status.textContent='你已编辑这段内容，尚未共享。'}
+  box.focus()
+}
 function privateAI(){
   return title('先在个人空间整理想法，只发送你确认过的片段。')+`<div class="grid"><section class="panel">
-    <h2>从个人对话中摘录</h2><p>可粘贴 Codex 等工具的一段工作结果。默认只在当前页面按关键词选一句，离开即清空。</p>
+    <h2>从个人对话中摘录</h2><p>粘贴你选中的内容。默认只在本页按关键词提取一句，离开页面即清空。</p>
     <form data-do="preview">
     ${area('个人 AI 片段','raw','','例如，刚才讨论的接口调整可能影响后端同学。',true)}
     <div class="actions">${btn('提取候选','excerpt','outline','ai')}${config.model?btn('交给本地模型提炼','model','plain'):''}</div>
+    <small class="candidate-source" role="status">尚未提取。你也可以直接填写下方内容。</small>
     <hr>${area('拟共享内容','content','','核对措辞，删掉不适合分享的细节。')}
     ${s.custom?btn('保存到个人资料','save-private','outline','lock'):''}${hasPeers()?select('接收人','to',{'':'请选择一位成员',...recipients()},''):'<small>加入队友后可发送摘录。个人对话原文不会随摘录保存。</small>'}
     ${hasPeers()?field('用途','purpose','','例如，核对 V2 接口返回值')+submit('预览共享'):btn('项目成员','members','plain')}</form></section>
-    <div class="stack"><section class="panel"><div class="eyeline">${icon('lock')} 共享边界</div>
+    <div class="stack"><section class="panel processing">
+      <h2>处理方式</h2>
+      <div class="method">${I('file',18)}<div><strong>浏览器规则提取</strong><p>优先选取最后一条包含变更、决定或需求等关键词的句子。原文留在本页。</p></div></div>
+      <div class="method">${I('ai',18)}<div><strong>本地模型 · ${config.model?'可按次授权':'未启用'}</strong>
+        <p>${config.model?'仅在你确认后，片段才会交给项目主机上的模型。':'项目主机没有配置模型。你可以用规则提取或手动摘录。'}</p></div></div>
+    </section><section class="panel"><div class="eyeline">${icon('lock')} 共享边界</div>
     <p>接收人只会看到预览中的摘录、用途、分享人和适用版本。摘录会作为建议保存，不能直接改变正式规则。</p>
-    <small>${config.model?'仅在你单独同意后，所选原文才会交给项目主机的本地模型。':'当前未启用模型，也没有连接你的个人 AI 账号。'}</small></section>
+    <small>没有连接你的个人 AI 账号。发送后可在下方撤回分享。</small></section>
     <section class="panel"><h2>我的定向分享</h2>${s.items.filter(i=>i.kind==='note'&&i.owner===s.me&&i.to!=='private').reverse().map(i=>`<div class="sent"><small>给 ${user(i.to)} · ${esc(i.purpose)}</small><p>${esc(i.content)}</p>${btn('撤回分享','remove','plain','',i.id)}</div>`).join('')||'<p>还没有发送过摘录</p>'}</section></div></div>`
 }
 function settings(){
@@ -540,9 +566,9 @@ function addPopup(reply=null,task=null){
   }
 }
 function taskPopup(n){
-  if(!hasPeers())return popup('材料需求',`<p>${esc(n.title)} · ${esc(n.query)}${kinds[n.kind]}</p>${btn('补充材料','supply','primary','plus',s.tasks.indexOf(n))}${btn('邀请成员','invite','outline')}${n.origin?btn('修改讲解稿','script','plain','',n.origin):btn('取消这项需求','cancel-need','plain','',n.id)}`)
+  if(!hasPeers())return popup('材料需求',`<p>${esc(n.title)} · ${esc(n.query)}${kinds[n.kind]}</p>${taskEvidence(n)}${btn('补充材料','supply','primary','plus',s.tasks.indexOf(n))}${btn('邀请成员','invite','outline')}${n.origin?btn('修改讲解稿','script','plain','',n.origin):btn('取消这项需求','cancel-need','plain','',n.id)}`)
   popup(n.title,`<section class="quote">${esc(n.sourceLine||n.query)}<small>${ver(n)} · ${n.origin?'从你的讲解稿提取':'你添加的需求'}</small></section>
-    <p>需要${kinds[n.kind]}，尚未找到内容和版本相符的材料。你可以向队友定向说明缺项。</p>
+    ${taskEvidence(n)}
     ${select('接收人','to',recipients(),s.me==='yi'?'bing':'yi')}
     ${area('将发出的内容','content','为了'+n.title+'，请补充'+n.query+kinds[n.kind]+'。')}
     <input name="requestId" type="hidden" value="${esc(n.id)}"><input name="purpose" type="hidden" value="${esc(n.title)}">
@@ -573,32 +599,88 @@ function display(i){
 }
 async function filePopup(i,n){
   if(n) {
-    popup('核对'+kinds[n.kind],`<p>${esc(n.title)} · ${esc(n.query)}${kinds[n.kind]}</p><h3>${esc(i.title)}</h3>${display(i)}
+    const previous=n.previous?.item===i.id?n.previous:null
+    popup('核对'+kinds[n.kind],`<p>${esc(n.title)} · ${esc(n.query)}${kinds[n.kind]}</p><h3>${esc(i.title)}</h3>${display(i)}${taskEvidence(n)}
       ${n.status==='recheck'?'<p class="warning">之前确认过此材料，相关规则已变。请重新核对用途。</p>':''}
-      ${n.previous?`<small>上次反馈 · ${status[n.previous.result]} ${esc(n.previous.reason)}</small>`:''}
+      ${previous?`<div class="last-review"><div class="grow"><strong>上次判断 · ${status[previous.result]}</strong>
+        <small>${esc(previous.reason)} ${previous.notify?'已发给分享人。撤销不能收回已读内容。':'仅自己可见'}</small></div>
+        ${btn('撤销本次判断','undo-review','plain','undo',s.tasks.indexOf(n))}</div>`:''}
       <small>请实际验看后再确认。此选择只对这个用途有效。</small>
-      ${field('核对备注','reason','','例如，还缺审核通过的画面',true)}
+      ${field('核对备注','reason',previous?.reason||'','例如，还缺审核通过的画面',true)}
       ${i.owner!==s.me?`<label class="inline"><input type="checkbox" name="notify">将本次判断和备注发给分享人（${user(i.owner)}）</label>`:''}
       <footer>${btn('需要补充','decision','plain','','rejected')}${n.status==='accepted'?'':btn('仅标为收到','decision','outline','','received')}${btn('确认够用','decision','primary','check','accepted')}</footer>`)
     modal.querySelector('form').dataset.target=n.id
+    modal.querySelector('[name=reason]').maxLength=200
   } else popup(i.title,display(i)+`${i.request&&i.to===s.me?btn('回复并交付','reply','primary','',i.id):''}${i.content?btn('导出文字','export','plain','',i.id):''}${s.custom&&!i.request&&!i.replyId&&i.owner===s.me?btn('调整可见范围','visibility','outline','',i.id):''}<footer>${i.owner===s.me?btn('撤回分享','remove','plain','',i.id):''}${i.owner===s.me&&i.kind==='script'?btn('修改讲解稿','script','outline','',i.id):''}${btn('关闭资料','close','primary')}</footer>`)
   await previewFile(i)
 }
-function reviewScript(i){
-  const c=s.conflicts.find(x=>x.item.id===i.id)
+function comparison(c){
+  const source=c.kind==='test'?'实测记录':'讲解稿原文'
+  return `<div class="diff"><div><small>${source}</small>${esc(c.line)}</div><div><small>项目规则</small>${esc(c.expected||c.reference||s.project.rule)}</div></div>`
+}
+function reviewScript(i,c=s.conflicts.find(x=>x.item.id===i.id)){
+  const canAdopt=proposedEdit(i.content,c)
   popup(c?'核对旁白':'修改讲解稿',`<input type="hidden" name="id" value="${esc(i.id)}"><small>${esc(i.title)} · ${ver(i)} · ${scope(i)}</small>
-    ${c?`<div class="diff"><div><small>原文</small>${esc(c.line)}</div><div><small>当前规则</small>${esc(c.expected||s.project.rule)}</div></div>
-    <div class="spread"><span class="eyeline">${I('ai')} 同知建议</span>${btn('采用当前规则','adopt','outline','swap',i.id)}</div>`:'<div class="quote">'+esc(s.project.rule||'尚未设置项目规则')+'</div>'}
-    ${area('讲解稿全文','content',i.content)}<small>请检查上下文。保存后会更新分享给原接收人的讲解稿。</small>${foot('保存讲解稿')}`,'edit')
+    ${c?`<div class="eyeline">${I('alert',16)} 规则检测 · ${esc(conflictName(c))}</div>${comparison(c)}
+      <div class="spread"><small>${canAdopt?'仅替换草稿中这一句，保存后才生效。':'这句话出现多次，请直接在原稿中核对。'}</small>
+      ${canAdopt?btn('采用当前规则','adopt','outline','swap',s.conflicts.indexOf(c)):''}</div>`:'<div class="quote">'+esc(s.project.rule||'尚未设置项目规则')+'</div>'}
+    ${area('讲解稿全文','content',i.content)}<small>保存后，原可见范围内的成员会看到修改。</small>${foot('保存讲解稿')}`,'edit')
+}
+function adoptRule(k){
+  const box=modal.querySelector('textarea')
+  const patch=proposedEdit(box.value,s.conflicts[k])
+  if(!patch)throw Error('原句已改变或重复，请手动核对')
+  const original=box.value
+  box.setRangeText(patch.value,patch.at,patch.end,'select')
+  const button=modal.querySelector('[data-act=adopt]')
+  button.innerHTML=I('undo',17)+'撤销替换'
+  button.dataset.act='undo-adopt'
+  // Never overwrite later typing during undo.
+  const reset=()=>{button.dataset.act='adopt';button.innerHTML=I('swap',17)+'采用当前规则'}
+  box.addEventListener('input',reset,{once:true})
+  box.undoAdoption=()=>{
+    box.value=original
+    box.removeEventListener('input',reset)
+    reset()
+    box.focus()
+    box.setSelectionRange(patch.at,patch.end)
+  }
+  box.focus()
+}
+function taskEvidence(n){
+  const script=s.items.find(i=>i.id===n.origin)
+  return `<div class="match-proof">
+    <div class="eyeline">${I('link',16)} ${n.candidate?'为什么匹配':'匹配条件'} · 规则检测</div>
+    <p>${esc(matchSummary(n))}</p>
+    <small>${kinds[n.kind]} · ${ver(n)} · ${script?'提取自「'+esc(script.title)+'」':'你提出的需求'}</small>
+    ${n.sourceLine?`<small>原句「${esc(n.sourceLine)}」</small>`:''}
+  </div>`
 }
 function showWhy(){
-  const mine=s.items.filter(i=>i.owner===s.me && i.kind==='script' && i.version===s.project.version)
-  const tests=s.items.filter(i=>i.kind==='test'&&i.version===s.project.version&&i.build===s.project.build)
-  popup('同知的核对依据',`<div class="eyeline">${I('ai')} 规则核对 · 仅使用你可见的内容</div>
-  <h3>项目规则 · ${ver(s.project)}</h3><div class="quote">${esc(s.project.rule||'尚未设置规则')}</div>
-  ${mine.map(i=>`<div><h3>${esc(i.title)}</h3><div class="quote">${esc(i.content)}</div></div>`).join('')}
-  ${tests.map(i=>`<div><h3>${user(i.owner)} · ${esc(i.title)}</h3><div class="quote">${esc(i.content)}</div></div>`).join('')}
-  <small>我会比对报名占位的明确说法和同名字段，按资料类型、关键词、版本和程序包匹配材料。图片、视频与 PDF 仍需人工验看。</small>${footNote()}`)
+  const {sources,matches,derived,comparison:summary}=checkSummary(s)
+  const test=s.items.find(i=>i.id===s.checks.testId)
+  const sourceList=sources.filter(i=>s.checks.scriptIds.includes(i.id)||i.id===s.checks.testId)
+  const conflicts=s.conflicts.map((c,k)=>`<section class="proof">
+    <div class="spread"><h3>${esc(conflictName(c))}</h3>
+    ${c.kind==='test'?btn('查看记录','file','outline','',c.item.id):btn('核对这处','resolve','outline','edit',k)}</div>
+    <small>${esc(c.item.title)} · ${user(c.item.owner)} · ${ver(c.item)}</small>${comparison(c)}</section>`).join('')
+  const rules=`<div class="quote">${esc(s.project.rule||'负责人暂未设置规则')}</div>`
+  popup('同知的核对依据',`<div class="eyeline">${I('layers',16)} 规则检测 · 本页没有调用模型</div>
+    ${conflicts||`<section class="proof"><h3>项目规则 · ${ver(s.project)}</h3>${rules}
+      <small>${esc(summary)}。按同名字段和明确的报名占位说法比对。</small></section>`}
+    ${s.project.build||test?`<section class="proof"><h3>同一程序包的实测</h3>
+      ${test?`<small>${esc(test.title)} · ${user(test.owner)} · ${esc(s.checks.trace||'没有可识别的序列')}</small>`:''}
+      <p>${esc(testSummary(s))}</p></section>`:''}
+    ${s.canStart?'<p class="quote">项目允许分段录制，当前讲解稿已确认开场，还有录屏未验收。可以先录开场。</p>':''}
+    <section class="proof"><h3>交接材料 · ${matches} / ${s.tasks.length} 项有候选</h3>
+      <small>从你的讲解稿提取 ${derived} 项，手动添加 ${s.tasks.length-derived} 项。图片、视频和附件原件仍需你验看。</small>
+      ${s.tasks.map((n,k)=>`<button class="explain-row" data-act="${n.candidate?'review':'detail'}" data-key="${k}">
+        <span class="grow"><strong>${esc(n.title)}</strong><small>${esc(matchSummary(n))}</small></span>${I('right',16)}</button>`).join('')}
+    </section>
+    ${conflicts?`<details class="more"><summary>项目规则全文 · ${ver(s.project)}</summary>${rules}</details>`:''}
+    ${sourceList.length?`<details class="more"><summary>查看核对所用的讲解稿和实测记录（${sourceList.length}）</summary>${sourceList.map(fileRow).join('')}</details>`:''}
+    <small>只核对你能看到的资料。修改、发送和验收均由你决定。</small>
+    ${footNote()}`)
 }
 function footNote(){
   return '<footer>'+btn('项目条件','nav','outline','','settings')+btn('知道了','close','primary')+'</footer>'
@@ -784,16 +866,17 @@ async function action(key,k){
       ${field('匹配关键词','query','','例如，性能测试')}
       <label class="inline"><input type="checkbox" name="watch">规则变化时提醒我复查</label>${foot('添加需求')}`,'need');break
     case 'script':reviewScript(i);break
-    case 'adopt':{
-      const c=s.conflicts.find(x=>x.item.id===i.id)
-      const box=modal.querySelector('textarea')
-      const prefix=c.line.match(/^.*[：:]/)?.[0]||''
-      const result=c.expected||prefix+s.project.rule.replace(/。$/,'')
-      const at=box.value.indexOf(c.line)
-      if(at<0){notice('原文已改动，请直接检查讲解稿');break}
-      box.setRangeText(result,at,at+c.line.length,'select')
-      notice('已替换选中内容，保存后生效')
-      box.focus();break
+    case 'resolve':{
+      const c=s.conflicts[k]
+      reviewScript(s.items.find(x=>x.id===c.item.id),c)
+      break
+    }
+    case 'adopt':adoptRule(k);break
+    case 'undo-adopt':modal.querySelector('textarea').undoAdoption();break
+    case 'undo-review':{
+      const n=s.tasks[k]
+      await change({type:'undo-review',id:n.id,item:n.candidate.id,at:n.previous.at},'已撤销最近一次判断','home')
+      break
     }
     case 'file':await filePopup(i);break
     case 'add':addPopup();break
@@ -809,11 +892,20 @@ async function action(key,k){
     }
     case 'sample':filter='all';await change({type:'sample'},'苏禾已补充模拟录屏，请按实际用途核对');break
     case 'excerpt':{
-      const line=excerpt($('[name=raw]').value)
-      if(!line)throw Error('请先粘贴一段个人工作结果')
-      $('[name=content]').value=line;notice('已选取候选句，请检查敏感信息');break
+      const choice=excerptChoice($('[name=raw]').value)
+      if(!choice.content)throw Error('请先粘贴一段个人工作结果')
+      const reason=choice.keyword?'命中「'+choice.keyword+'」':'没有命中关键词，取最后一句'
+      setCandidate(choice.content,'浏览器规则 · '+reason+(choice.truncated?'，截取前 500 字':'')+'。未上传原文。')
+      break
     }
-    case 'model':popup('授权本次提炼',`<p>仅本次将输入片段传到项目主机，由主机上的本地模型处理。主机维护者可能接触原文。提炼结果仍需你的确认。</p>${foot('同意本次处理')}`,'model');break
+    case 'undo-excerpt':$('[data-do=preview]').undoChoice();break
+    case 'model':{
+      const raw=$('[name=raw]').value
+      if(!config.model||!raw.trim()||raw.length>8000)throw Error('请先选取 1 至 8000 字的片段')
+      popup('授权本次提炼',`<p>将下方 ${raw.length} 字发送到项目主机上的本地模型。主机维护者可能接触原文。提炼结果只有你确认后才会共享。</p>
+        <div class="quote">${esc(raw)}</div><div role="status" class="model-state"></div>${foot('同意本次处理')}`,'model')
+      break
+    }
     case 'remove':
       popup('撤回分享',`<input type="hidden" name="id" value="${i.id}"><p>撤回「${esc(i.title)}」后，相关成员无法再从项目读取它。已下载或转存的副本无法收回。</p>${foot('确认撤回')}`,'remove');break
     case 'reset':popup('重置演示',`<p>样例和添加的演示资料将恢复到初始状态。小组试用项目不受影响。</p>${foot('确认重置')}`,'reset');break
@@ -845,7 +937,7 @@ async function send(form){
     case 'login':sessionStorage.access=values.code.trim();page='home';await load(true);return
     case 'project':await change({type,changes:{...values,split:!!values.split}},'已更新项目条件');return
     case 'need':filter='all';await change({type,...values,watch:!!values.watch},'已添加');return
-    case 'preview':popup('共享预览',`<p>你刚才讨论的调整可能影响${user(values.to)}，是否将这项变更同步给对方？</p>
+    case 'preview':popup('共享预览',`<p>以下内容将作为一条建议，定向发送给 ${user(values.to)}。</p>
       <small>接收人 · ${user(values.to)} · ${ver(s.project)}</small>
       <strong>用途 · ${esc(values.purpose)}</strong><div class="quote">${esc(values.content)}</div>
       <small>仅发送以上摘录、用途、分享人和适用版本，不附带个人原文。</small>${foot('确认发送',btn('返回修改','close','outline'))}`,'share');return
@@ -858,10 +950,21 @@ async function send(form){
     }
     case 'model':{
       const content=$('[name=raw]').value
-      notice('等待本地模型…')
-      const data=await api('/api/suggest',{content,consent:true})
-      if(!modal.open || modal.querySelector('form').dataset.do!=='model')return
-      close();$('[name=content]').value=data.suggestion;return
+      const state=form.querySelector('.model-state')
+      const controller=new AbortController()
+      modelRequest=controller
+      state.innerHTML=spinner('正在等待项目主机返回结果。关闭可以停止等待，已发送的片段无法撤回。')
+      try{
+        const data=await api('/api/suggest',{content,consent:true},controller.signal)
+        if(controller.signal.aborted||!form.isConnected)return
+        if(typeof data.suggestion!=='string'||!data.suggestion.trim())throw Error('模型没有返回有效内容，请手动摘录')
+        close()
+        setCandidate(data.suggestion,'本地模型返回的候选 · 请对照原文核实，尚未共享。')
+      }finally{
+        modelRequest=null
+        state.replaceChildren()
+      }
+      return
     }
     case 'add':
       if(!values.content.trim()&&!shareInput)throw Error('请选择文件，或填写正文后保存')
@@ -882,6 +985,7 @@ async function send(form){
 }
 document.addEventListener('click',e=>{
   const b=e.target.closest('button[data-act]')
+  if(modelRequest&&b?.dataset.act==='close')return close()
   if(b)runCommand(b,()=>action(b.dataset.act,b.dataset.key))
 })
 document.addEventListener('invalid',e=>{
