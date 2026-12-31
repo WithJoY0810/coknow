@@ -17,19 +17,34 @@ const opt=(o,v)=>Object.entries(o).map(([k,n])=>`<option value="${esc(k)}" ${k==
 const recipients=()=>Object.fromEntries(s.members.filter(m=>m.id!==s.me&&!m.left).map(m=>[m.id,m.name+' · '+m.role]))
 const field=(label,name,val='',placeholder='',optional=false)=>`<label>${esc(label)}<input name="${name}" value="${esc(val)}" placeholder="${esc(placeholder)}" ${optional?'':'required'}></label>`
 const area=(label,name,val='',placeholder='',optional=false)=>`<label>${esc(label)}<textarea name="${name}" placeholder="${esc(placeholder)}" ${optional?'':'required'}>${esc(val)}</textarea></label>`
-const select=(label,name,o,v)=>`<label>${label}<select name="${name}" required>${opt(o,v)}</select></label>`
+const select=(label,name,o,v)=>`<label>${esc(label)}<select aria-label="${esc(label)}" name="${name}" required>${opt(o,v)}</select></label>`
 const submit=(caption,style='primary')=>`<button type="submit" class="${style}">${caption}</button>`
 const foot=(caption,other=btn('取消','close'))=>`<footer>${other}${submit(caption)}</footer>`
+let inFlight=false,booted=false
 let config,s,page='home',busy=false,timer,blob,stale=false,watcher=null,shareInput=null
 const headers=()=>({'X-Project':projectId,'Content-Type':'application/json','X-Demo-User':sessionStorage.demoUser||'ding',
   'Authorization':'Bearer '+(sessionStorage.access||'')})
+async function request(path,options){
+  let res
+  try {res=await fetch(path,options)}
+  catch {throw Error('连接失败，请检查网络或同知服务后重试')}
+  return res
+}
+async function readJSON(res){
+  try{return await res.json()}
+  catch{throw Error('服务返回了无法读取的内容，请稍后重试')}
+}
 async function api(path='/api/data',body) {
-  const res=await fetch(path,{method:body?'POST':'GET',headers:headers(),body:body?JSON.stringify(body):undefined})
-  if(res.status===401){if(config?.real){s=null;close();if(config.local)accessScreen();else signIn();throw Error('请重新登录')}showLogin();throw Error('请核对访问码')}
-  const data=await res.json()
+  const res=await request(path,{method:body?'POST':'GET',headers:headers(),body:body?JSON.stringify(body):undefined})
+  if(res.status===401){
+    watcher=null;stale=false;s=null;epoch++;close();clearNotice()
+    if(config?.real){if(config.local)accessScreen();else signIn();throw Error('登录已过期，请重新登录')}
+    showLogin();throw Error('请核对访问码')
+  }
+  const data=await readJSON(res)
   if(!res.ok){
-    if(res.status===409) stale=true
-    throw Error(data.error)
+    if(res.status===409 && path==='/api/data')stale=true
+    throw Object.assign(Error(data.error||'操作失败，请稍后重试'),{status:res.status})
   }
   return data
 }
@@ -39,11 +54,53 @@ function clearNotice(){
 }
 function notice(text){
   const box=modal.open?$('#error'):$('#toast')
+  box.classList.remove('failure')
   box.textContent=text
   clearTimeout(timer)
-  timer=setTimeout(()=>{box.textContent=''},4300)
+  timer=setTimeout(()=>{box.textContent=''},3600)
 }
-function warn(e){ if(e.name!=='AbortError') notice(e.message||'请检查连接后重试') }
+function warn(e){
+  if(e.name==='AbortError')return
+  const error=modal.open?$('#error'):$('.gate [role=alert]')||$('#page-error')
+  if(!error)return notice(e.message)
+  clearNotice()
+  error.classList.add('failure')
+  error.textContent=e.message||'操作失败，请检查连接后重试'
+  if(!modal.open&&error.id==='page-error'){
+    error.insertAdjacentHTML('beforeend',btn('关闭提示','dismiss','plain','close'))
+  }
+  if(stale&&s){
+    const editable=['add','need','edit'].includes(modal.querySelector('form')?.dataset.do)
+    error.insertAdjacentHTML('beforeend',btn(editable?'更新并保留草稿':'查看最新状态','reconcile','outline','sync'))
+  }
+  error.scrollIntoView({block:'nearest'})
+}
+function spinner(label){
+  return `<span class="spin" aria-hidden="true"></span>${esc(label)}`
+}
+function loading(label){
+  app.innerHTML=`<div class="loading" role="status">${brand()}<p>${spinner(label)}</p></div>`
+}
+function unavailable(e){
+  app.innerHTML=`<main class="loading">${brand()}<h1>暂时无法打开工作空间</h1><p role="alert">${esc(e.message)}</p>${btn('重新连接','retry','primary','sync')}</main>`
+}
+// The server is authoritative. Never repeat a failed write on behalf of a member.
+async function runCommand(button,work){
+  if(inFlight)return
+  inFlight=true
+  const error=modal.open?$('#error'):$('.gate [role=alert]')||$('#page-error')
+  if(error)error.replaceChildren()
+  if(button){
+    button.disabled=true
+    button.setAttribute('aria-busy','true')
+  }
+  try{await work()}
+  catch(e){warn(e)}
+  finally{
+    if(button){button.disabled=false;button.removeAttribute('aria-busy')}
+    inFlight=false
+  }
+}
 function close(){
   modal.close()
   modal.innerHTML=''
@@ -52,11 +109,14 @@ function close(){
 }
 function popup(title,body,submitAction='') {
   modal.innerHTML=`<div class="spread dialog-head"><h2 id="modal-title">${esc(title)}</h2><button aria-label="关闭" data-act="close" class="plain">${icon('close')}</button></div>
-    <form data-do="${submitAction}">${body}<p id="error" role="alert"></p></form>`
+    <div id="error" role="alert"></div><form data-do="${submitAction}">${body}</form>`
   if(!modal.open) modal.showModal()
   modal.scrollTop=0
 }
-modal.addEventListener('cancel',e=>{e.preventDefault();close()})
+modal.addEventListener('cancel',e=>{
+  e.preventDefault()
+  if(!busy && !inFlight)action('close').catch(warn)
+})
 async function change(action,msg='',goto=page){
   if(busy) throw Error('正在更新，请稍候')
   epoch++;busy=true
@@ -66,7 +126,7 @@ async function change(action,msg='',goto=page){
     close()
     page=goto
     paint()
-    if(action.type==='add'||action.type==='edit'||action.type==='review')window.scrollTo(0,0)
+    if(['add','edit','review'].includes(action.type))window.scrollTo(0,0)
     if(msg) notice(msg)
   } finally {busy=false}
 }
@@ -78,15 +138,74 @@ function showLogin(){
 }
 async function load(reset=false){
   const request=++epoch
-  const data=await api().catch(async err=>{if(config.real&&err.message.includes('访问权限'))await lobby();throw err})
+  const data=await api().catch(async err=>{
+    if(request===epoch&&config.real&&err.status===404){await lobby();return notice(err.message)}
+    throw err
+  })
   if(request!==epoch)return
   if(!reset && s?.revision===data.revision) return
   if(!reset && (modal.open||page==='ai'||page==='settings'||document.activeElement.matches('input,textarea,select'))){
-    if(!stale) notice('项目有新资料，刷新后查看')
     stale=true
+    if(!modal.open)warn(Error('项目有更新，查看最新状态会保留正在编辑的内容'))
     return
   }
-  if(!busy){s=data;stale=false;paint()}
+  if(!busy)replaceSnapshot(data)
+}
+// Keep only this tab's unsaved text. Never store personal AI input in localStorage.
+function replaceSnapshot(data){
+  const changes=[]
+  const term=$('#search')?.value
+  const old=s
+  if(s&&s.me===data.me){
+    for(const el of app.querySelectorAll('form[data-do] [name]:not(:disabled)')){
+      if(el.tagName==='SELECT' ? el.value!=='' : el.type==='checkbox' ? el.checked!==el.defaultChecked : el.value!==el.defaultValue){
+        changes.push({form:el.form.dataset.do,name:el.name,value:el.type==='checkbox'?el.checked:el.value})
+      }
+    }
+  }
+  s=data;stale=false;paint()
+  if(term&&$('#search')){$('#search').value=term;$('#results').innerHTML=results(term)}
+  const conflicts=[]
+  for(const change of changes){
+    const box=app.querySelector('form[data-do="'+change.form+'"]')?.elements.namedItem(change.name)
+    if(!box)continue
+    if(change.form==='answer'&&old.project.question!==s.project.question)continue
+    if(change.form==='project'&&old.project[change.name]!==s.project[change.name]){
+      conflicts.push('「'+box.closest('label').textContent.trim()+'」的最新值为 '+String(s.project[change.name]||'空'))
+    }
+    if(box.type==='checkbox')box.checked=change.value
+    else box.value=change.value
+  }
+  if(conflicts.length)warn(Error('保留了草稿，请比对后再保存。'+conflicts.join('。')))
+}
+async function reconcile(){
+  const form=modal.querySelector('form')
+  if(!form||!['need','add','edit'].includes(form.dataset.do)){
+    close();await load(true)
+    return
+  }
+  const data=await api()
+  if(data.me!==s.me)throw Error('身份已变化，请重新打开项目')
+  if(form.dataset.do==='edit'){
+    const id=form.elements.id.value
+    const next=data.items.find(i=>i.id===id)
+    const old=s.items.find(i=>i.id===id)
+    if(!next || old.content!==next.content || old.to!==next.to){
+      throw Error('原稿或共享范围已变化。请复制你的草稿，关闭后核对最新原稿。')
+    }
+  }
+  if(form.elements.replyId&&!data.items.some(i=>i.id===form.elements.replyId.value)){
+    throw Error('原请求已撤回，不能继续交付。请先保留你的草稿。')
+  }
+  replaceSnapshot(data)
+  if(form.elements.to&&!form.elements.replyId){
+    const selected=form.elements.to.value
+    const options=ranges()
+    form.elements.to.innerHTML=opt(options,Object.hasOwn(options,selected)?selected:'private')
+    if(!Object.hasOwn(options,selected))form.elements.to.value=''
+    updateScope(form)
+  }
+  notice('已保留草稿。当前项目为 '+s.project.version+'，请核对后再提交。')
 }
 const activeMembers=()=>s.members.filter(m=>!m.left)
 const hasPeers=()=>activeMembers().length>1
@@ -104,12 +223,12 @@ function entry(body){
       </div>
       <div class="horizon">${campus('arrival')}${bot('happy','hello')}</div>
     </section>
-    <section class="gate"><div>${body}</div></section>
+    <section class="gate"><div>${body}<div role="alert"></div></div></section>
   </main>`
 }
 function accessScreen(register=false){
   app.innerHTML=entry(`<h2>${register?'创建本机账号':'登录工作空间'}</h2>
-    <p>${register?'注册后可以创建项目，或加入队友的项目。':'继续你的课程作业、项目开发或竞赛协作。'}</p>
+    <p>${sessionStorage.getItem('ck:join')?'你有一份项目邀请。登录或注册后，确认姓名和分工即可加入。':register?'注册后可以创建项目，或加入队友的项目。':'继续你的课程作业、项目开发或竞赛协作。'}</p>
     <form data-do="auth"><input type="hidden" name="kind" value="${register?'register':'login'}">
     <label>用户名<input autocomplete="username" name="name" required maxlength="20" placeholder="输入用户名"></label>
     <label>密码<input type="password" autocomplete="${register?'new-password':'current-password'}" name="password" minlength="8" required placeholder="至少 8 位"></label>
@@ -119,33 +238,43 @@ function accessScreen(register=false){
 async function lobby(){
   epoch++;watcher=null;stale=false;close();clearNotice();s=null
   document.title='工作空间 · 同知 CoKnow'
-  const projects=await api('/api/projects')
+  loading('正在读取项目')
+  let projects
+  try{projects=await api('/api/projects')}
+  catch(e){if(e.status!==401&&!$('.gate'))unavailable(e);throw e}
   const latest=projects.findIndex(p=>p.id===localStorage.getItem('ck:recent'))
   if(latest>0)projects.unshift(projects.splice(latest,1)[0])
   localStorage.removeItem('ck:active')
+  const first=projects.length===0
+  const projectList=projects.map(p=>`<button data-act="choose" data-key="${esc(p.id)}">
+    <span class="tile">${I('cube',22)}</span><span class="grow"><strong>${esc(p.name)}</strong>
+    <small>${esc(p.goal||'尚未设置交付目标')}</small></span><small>${p.mine?'我创建的':'我加入的'}</small>${I('right',15)}</button>`).join('')
   app.innerHTML=`<div class="shell front"><aside>
     ${brand()}
     <div class="space-name">${icon('home',17)} 工作空间</div>
-    <div class="shelf">${projects.map(p=>btn(p.name,'choose','plain','folder',p.id)).join('')||'<small>暂无项目</small>'}</div>
-    <div class="side-end">${btn('体验示例项目','choose','plain','play','default')}
+    <div class="shelf">${projects.map(p=>btn(p.name,'choose','plain','folder',p.id)).join('')||'<small>创建或加入的项目会出现在这里</small>'}</div>
+    <div class="side-end">${config.display?`<div class="mode">${I('lock',15)} ${esc(config.display)}</div>`:''}
     ${config.local?btn('退出账号','signout','plain','swap'):''}</div>
     </aside>
-    <div class="main"><header><b>我的项目</b><div class="actions">${btn('加入项目','join','outline','link')}${btn('新建项目','new','primary','plus')}</div></header>
-    <main>
+    <div class="main"><header><b>我的项目</b><div class="actions">${first?actIcon('reset','lobby','刷新项目列表'):btn('加入项目','join','outline','link')+btn('新建项目','new','primary','plus')}</div></header>
+    <main><div id="page-error" role="alert"></div>
     <section class="scene">${campus('sky')}${bot('happy','mate')}
-      <div class="lead"><div class="eyeline">${I('ai')} 同知 · 团队协作</div>
-      <h2>${projects.length?'接着上次的工作':'创建你的第一个项目'}</h2>
-      <p>${projects.length?'打开项目，继续核对资料和处理交接。':'邀请队友，把讲解稿、截图和录屏放在一起，核对每份材料能否用在交付里。'}</p>
-      <div class="actions">${projects.length?btn('打开最近项目','choose','primary','',projects[0].id):btn('开始创建','new','primary','plus')}
-      ${btn('先看示例','choose','explain','play','default')}</div></div>
+      <div class="lead"><div class="eyeline">${I(first?'team':'clock')} ${first?'第一次使用同知':'最近打开'}</div>
+      <h1>${first?'开始一次团队协作':esc(projects[0].name)}</h1>
+      <p>${first?'把手头的资料放进项目，或者写下你还缺什么。队友分享后，同知会帮你找出可能用得上的版本。':esc(projects[0].goal||'继续核对资料，处理团队交接。')}</p>
+      <div class="actions">${first?btn('开始创建','new','primary','plus')+btn('加入项目','join','outline','link'):btn('打开最近项目','choose','primary','arrow',projects[0].id)}</div></div>
     </section>
-    <div class="spread"><h2>项目列表 <small>${projects.length} 个</small></h2>${actIcon('reset','lobby','刷新项目列表')}</div>
-    <div class="projectlist">${projects.map(p=>`<button data-act="choose" data-key="${esc(p.id)}"><span class="tile">${I('cube',23)}</span><span><strong>${esc(p.name)}</strong><small>${esc(p.goal||'尚未设置交付目标')}</small></span><small>${p.mine?'我创建的':'我加入的'}</small></button>`).join('')||'<p class="empty">有队友发来的邀请码？点击右上角「加入项目」。</p>'}</div>
-
+    ${first?'':`<div class="spread"><h2>项目列表 <small>${projects.length} 个</small></h2>${actIcon('reset','lobby','刷新项目列表')}</div>
+    <div class="projectlist">${projectList}</div>`}
+    <section class="try-example">
+      <span class="tile">${I('play',18)}</span><div class="grow"><h2>看看一次答辩交接是怎样进行的</h2>
+      <p>用示例体验规则核对、补交录屏和验收。示例数据与你的项目分开保存。</p></div>
+      ${btn('先看示例','choose','outline','', 'default')}
+    </section>
     </main></div></div>`
 }
 function joinProject(code=''){
-  popup('加入项目',field('项目邀请码','code',code,'粘贴负责人发来的一次性邀请码')+
+  popup('加入项目',field('项目邀请码','code',code,'粘贴邀请码或邀请链接')+
     field('我的显示名','displayName',identity(),'队友看到的名字')+
     field('负责内容','role','','例如，界面设计',true)+
     '<small>加入后能看到共享资料和发给你的内容。仅自己可见的资料会保留在各自账户。</small>'+foot('确认加入'),'join')
@@ -153,11 +282,17 @@ function joinProject(code=''){
 function manage(){
   const leader=s.me==='jia'
   popup('项目成员',`<div>${activeMembers().map(m=>`<div class="person">${avatar(m.id)} <span>${esc(m.name)}${m.id===s.me?'（我）':''}</span><small>${esc(m.role)}</small>${leader&&m.id!=='jia'?btn('移除','kickcheck','plain','',m.id):''}</div>`).join('')}</div>
-  ${leader?`<div class="quote"><strong>邀请队友</strong>
-  <p>${config.local?(config.shared?'让队友在同一站点注册或登录，然后打开邀请链接。':'本机模式仅同一服务可用。请用另一个浏览器或隐私窗口登录队友账号。'):'项目码不能代替网站权限。请先在站点共享设置中允许队友访问，再发送邀请。'}每个码只能用一次，有效期 24 小时。</p></div>
-  ${s.invite?`<label>项目邀请码<input id="invite" readonly value="${esc(s.invite.code)}"></label>
-  <small>有效至 ${new Date(s.invite.expires).toLocaleString('zh-CN')}</small><footer>${btn('撤销邀请','abortinvite','plain')}${btn('复制邀请码','copycode','outline')}${btn('复制邀请链接','copyurl','primary')}</footer>`:
-  btn('生成邀请码','makeinvite','primary','link')}`:'<small>项目负责人可以邀请新成员。</small>'}`)
+  ${leader?btn('邀请成员','invite','primary','link'):'<small>项目负责人可以邀请新成员。</small>'}`)
+}
+function invitePanel(){
+  const active=s.invite&&s.invite.expires>Date.now()
+  const instructions=config.local?(config.shared?'队友需要在同一站点登录。':'本机地址仅在这台电脑可用。用另一个浏览器或隐私窗口登录队友账号。'):'先在站点共享设置中允许队友访问，再将邀请发给对方。'
+  popup('邀请队友',`<h3>${esc(s.project.name)}</h3>
+    <p>${instructions}每个邀请码限一人使用，24 小时内有效。</p>
+    ${active?`<label>项目邀请码<input id="invite" readonly value="${esc(s.invite.code)}"></label>
+      <small>有效至 ${new Date(s.invite.expires).toLocaleString('zh-CN')}，请单独发给队友。</small>
+      <footer>${btn('撤销邀请','abortinvite','plain')}${btn('复制邀请码','copycode','outline')}${btn('复制邀请链接','copyurl','primary')}</footer>`:
+      btn('生成邀请码','makeinvite','primary','link')}`)
 }
 function requests(){
   const rows=s.items.filter(i=>i.request&&i.to===s.me&&!member(i.owner)?.left&&!s.items.some(x=>x.replyId===i.id))
@@ -186,7 +321,7 @@ const actIcon=(name,key,label)=>`<button class="plain" title="${label}" aria-lab
 function paint(){
   const me=member(s.me), p=s.project
   document.title=links[page]+' · '+p.name+' · 同知'
-  const project=`<button class="pick" data-act="projects" aria-label="切换项目">
+  const project=`<button class="pick" data-act="projects" aria-label="${config.real||s.demo?'切换项目':'项目成员'}" title="${esc(p.name)}">
     <span class="tile">${I('cube',21)}</span><span>${esc(p.name)}</span>${I('down',16)}</button>`
   const quick=s.items.slice(-4).reverse()
   app.innerHTML=`<div class="shell"><aside>
@@ -205,11 +340,11 @@ function paint(){
     </div></aside>
     <div class="main"><header><div class="crumb"><span>${esc(p.name)}</span> ${I('right',15)} <b>${links[page]}</b></div>
       <div class="actions"><button class="plain finder" data-act="find" aria-label="全局搜索">${I('search',18)}<span>搜索资料</span><kbd>Ctrl K</kbd></button>
-        ${s.custom&&s.me==='jia'?btn('邀请队友','members','outline invite-btn','link'):''}<button class="faces" data-act="members" aria-label="查看成员">${activeMembers().slice(0,4).map(m=>avatar(m.id)).join('')}</button>
+        ${s.custom&&s.me==='jia'?btn('邀请队友','invite','outline invite-btn','link'):''}<button class="faces" data-act="members" aria-label="查看成员">${activeMembers().slice(0,4).map(m=>avatar(m.id)).join('')}</button>
         <button class="plain" title="刷新项目" aria-label="刷新项目" data-act="refresh">${icon('sync',18)}</button>
-        ${btn('添加资料','add','primary','plus')}
+        ${btn('添加资料','add',page==='home'&&s.custom&&!s.tasks.length&&!s.items.length?'outline':'primary','plus')}
       </div></header>
-      <main>${({home:dashboard,folder:library,ai:privateAI,settings})[page]()}</main>
+      <main><div id="page-error" role="alert"></div>${({home:dashboard,folder:library,ai:privateAI,settings})[page]()}</main>
     </div></div>`
 }
 function title(sub,side=''){
@@ -220,8 +355,10 @@ function recommendation(){
   if(s.custom){
     const req=s.items.find(i=>i.request&&i.to===s.me&&!member(i.owner)?.left&&!s.items.some(x=>x.replyId===i.id))
     if(req)return [user(req.owner)+' 需要你提供'+kinds[req.request.kind],esc(req.content),btn('查看并回复','reply','primary','',req.id)]
-    if(!s.items.length&&!pending.length)return ['把第一份资料放进项目','可以先上传文件，也可以写下需要的材料。之后我会按类型和版本帮你匹配。',btn('添加第一份资料','add','primary','plus')]
-    if(pending.length&&!pending[0].candidate&&!hasPeers()&&!s.conflicts.length)
+    if(!s.items.length&&!pending.length)return ['从你手上的工作开始',
+      '已经有讲解稿或文件？添加后默认只有你能看到。还在等队友的资料？先写下需要什么。',
+      btn('添加第一份资料','add','primary','plus')+btn('新增需求','need','outline','inbox')]
+    if(pending.length&&!pending.some(n=>n.candidate)&&!hasPeers()&&!s.conflicts.length)
       return ['还缺一份'+kinds[pending[0].kind],esc(pending[0].title)+' 需要「'+esc(pending[0].query)+'」。可以自己添加，也可以邀请队友一起完成。',btn('补充材料','supply','primary','',s.tasks.indexOf(pending[0]))]
   }
   const c=s.conflicts[0], i=s.tasks.findIndex(n=>n.candidate&&n.status!=='accepted')
@@ -269,6 +406,7 @@ function dashboard(){
   const question=!p.rule&&p.question&&(s.custom||['jia','bing'].includes(s.me))
   const [head,sub,cta]=recommendation()
   const done=s.tasks.length-pending.length
+  const first=s.custom&&!s.items.length&&!s.tasks.length
   const shots=s.demo&&!s.custom&&waiting&&s.me==='ding'
   return `<div class="spread intro">
     <div class="greeting"><h1>交接台</h1><span>${esc(p.goal||p.name)}</span></div>
@@ -277,12 +415,17 @@ function dashboard(){
     <div class="lead">
       <div class="eyeline">${s.conflicts.length?I('alert',16)+' 需要你核对':I('flag',16)+' 下一步'}</div>
       <h2>${head}</h2><p>${sub}</p>
-      <div class="actions">${cta}${btn('查看依据','why','explain','info')}</div>
+      <div class="actions">${cta}${first?'':btn('查看依据','why','explain','info')}</div>
     </div>
     <img class="handoff-art" src="/art.svg" alt="">
   </section>
   <div class="grid board"><div class="stack">${requests()}
-    <section class="panel handoffs">
+    ${first?`<section class="first-guide"><h2>材料会怎样交到你手里？</h2>
+      <ol>
+        <li><strong>你留下用途</strong><p>在讲解稿里写“答辩 PPT 需要登录截图”，或新增一条需求。</p></li>
+        <li><strong>同知自动匹配</strong><p>按资料类型、关键词和版本筛选。队友以后发来的资料也会匹配。</p></li>
+        <li><strong>你验看后确认</strong><p>先看原件，再决定这份资料是否够用。需要补充时，可以只联系相关队友。</p></li>
+      </ol></section>`:`<section class="panel handoffs">
       <div class="spread"><h2>我的交接 <small>${done} / ${s.tasks.length} 已确认</small></h2>${btn('新增需求','need','plain','plus')}</div>
       <div class="seg">${[['all','全部'],['open','待处理'],['done','已确认']].map(([k,l])=>`<button data-act="filter" data-key="${k}" aria-pressed="${filter===k}">${l}</button>`).join('')}</div>
       ${s.tasks.map((n,i)=>filter==='all'||(filter==='done')===(n.status==='accepted')?`<div class="task">
@@ -291,14 +434,16 @@ function dashboard(){
         ${n.candidate?btn(n.status==='accepted'?'查看确认':'核对'+kinds[n.kind],'review','outline','',i):btn('查看需求','detail','outline','',i)}</div>
         </div>`:'').join('')||'<p class="empty">'+(s.tasks.length?'这个分类暂时没有交接项':'导入讲解稿或新增一条需求，开始匹配材料。')+'</p>'}
       ${shots&&filter!=='done'?`<div class="demo-line"><span>示例操作</span>${btn('模拟录屏到达','sample','plain','play')}</div>`:''}
-    </section>
+    </section>`}
     ${s.feedback.length?`<section class="panel"><h2>队友的反馈</h2>${s.feedback.slice(-3).reverse().map(r=>`<div class="sent"><small>${user(r.owner)} · ${esc(s.items.find(i=>i.id===r.item).title)} · ${status[r.result]}</small><p>${esc(r.reason)}</p></div>`).join('')}</section>`:''}
     ${s.opportunity?`<section class="panel"><h2>提前准备录屏</h2><p>${user(s.opportunity.owner)} 计划测试审批流程，可以请对方顺手录下全过程。</p>${btn('查看计划','file','plain','',s.opportunity.id)}</section>`:''}
     ${question?questionBox():''}
     </div><div class="stack rail">
-    <section class="panel worklog"><div class="spread"><h2>自动核对</h2>${actIcon('info','why','了解判断范围')}</div>${historyRows()}</section>
+    ${first?`<section class="panel team-start"><h2>${hasPeers()?'和队友一起交接':'准备好邀请队友了？'}</h2>
+      <p>${hasPeers()?'可以指定一位队友接收资料。':'可以先自己试用，再生成一次性邀请码。邀请前不需要公开个人资料。'}</p>
+      ${btn(hasPeers()?'查看项目成员':'邀请成员',hasPeers()?'members':'invite','outline','team')}</section>`:`<section class="panel worklog"><div class="spread"><h2>自动核对</h2>${actIcon('info','why','了解判断范围')}</div>${historyRows()}</section>`}
     <section class="panel conditions"><div class="spread"><h2>交付条件</h2>${btn('查看设置','nav','plain','','settings')}</div>
-      <small>${ver(p)} · ${p.split?'允许分段录制':'未开启分段录制'}</small>
+      <small>${ver(p)}${p.split?' · 允许分段录制':''}</small>
       <p>${esc(p.rule||'负责人可在项目设置中填写需要核对的规则。')}</p>
     </section>
     </div></div>`
@@ -317,7 +462,10 @@ function library(){
     <div id="results">${results('')}</div></section>`
 }
 function results(q){
-  return [...s.items].reverse().filter(i=>[i.title,i.content,member(i.owner).name,i.purpose].join(' ').toLowerCase().includes(q.toLowerCase())).map(fileRow).join('')||'<p class="empty">没有找到相符资料</p>'
+  if(!s.items.length)return `<div class="empty"><h3>还没有可查看的资料</h3>
+    <p>添加文件或文字后，可以在这里搜索、查看共享范围和撤回资料。</p>
+    ${btn('添加第一份资料','add','outline','plus')}</div>`
+  return [...s.items].reverse().filter(i=>[i.title,i.content,member(i.owner).name,i.purpose].join(' ').toLowerCase().includes(q.toLowerCase())).map(fileRow).join('')||`<div class="empty">没有找到相符资料${btn('清空搜索','clear-search','plain')}</div>`
 }
 function privateAI(){
   return title('先在个人空间整理想法，只发送你确认过的片段。')+`<div class="grid"><section class="panel">
@@ -348,18 +496,51 @@ function settings(){
     <section class="panel"><div class="spread"><h2>项目成员</h2>${s.custom?btn('管理成员','members','plain'):''}</div>${activeMembers().map(m=>`<div class="person">${avatar(m.id)} ${esc(m.name)}<small>${esc(m.role)}</small></div>`).join('')}</section>
     <section class="panel"><h2>判断范围</h2><p>文字匹配根据标题、版本、程序包和关键词给出候选。可核对报名规则、余量记录和「字段名：内容」格式的同名字段。图片、视频和 PDF 由人验看。</p></section></div></div>`
 }
+function updateScope(form){
+  const to=form.elements.to.value, hint=form.querySelector('.scope-hint')
+  if(!hint)return
+  const target=member(to)
+  hint.innerHTML=!to?'请重新选择接收人。':to==='all'?I('team',15)+' 项目全员可见，包括以后加入的队友。':
+    to==='private'?I('lock',15)+' 仅你可见。保存后可以更改共享范围。':
+    I('link',15)+' 仅你和'+esc(target?.name)+'可见。'
+}
 function addPopup(reply=null,task=null){
   shareInput=null
-  const p=s.project
-  popup(reply?'回复并交付':'添加资料',`${reply?'<input type="hidden" name="replyId" value="'+reply.id+'"><p>回复给 '+user(reply.owner)+' · '+esc(reply.content)+'</p>':''}<label class="upload">选取文件或直接填写文字<input type="file" id="upload" accept=".txt,.md,.docx,.png,.jpg,.jpeg,.webp,.mp4,.webm,.pdf,.pptx,.xlsx,.csv,.zip"></label>
-    <small>TXT、Markdown、DOCX 只导入正文。图片、录屏、PDF、PPTX、XLSX、CSV、ZIP 保留原文件，单份限 12 MB。</small>
+  const p=s.project,visibleTo=reply?.owner||(s.custom?'private':'all')
+  const choices=reply?{[reply.request.kind]:kinds[reply.request.kind]}:Object.fromEntries(Object.entries(kinds).filter(([k])=>k!=='note'))
+  popup(reply?'回复并交付':'添加资料',`${reply?`<input type="hidden" name="replyId" value="${esc(reply.id)}"><p class="quote">回复给 ${user(reply.owner)} · ${esc(reply.content)}</p>`:''}
+    <label class="upload">
+      ${I('folder',23)}<span><b>选取文件</b>，或拖到这里 <small>也可以直接填写下方文字</small></span>
+      <input type="file" id="upload" aria-label="选取文件" accept=".txt,.md,.docx,.png,.jpg,.jpeg,.webp,.mp4,.webm,.pdf,.pptx,.xlsx,.csv,.zip">
+    </label>
+    <div class="file-state" role="status"></div>
+    <small class="formats">TXT、MD、DOCX 提取正文。图片、录屏、PDF、PPTX、XLSX、CSV、ZIP 保留原件。上限 12 MB。</small>
     ${field('标题','title',task?task.query+kinds[task.kind]:'','例如，报名流程连续录屏')}
-    <div class="two">${select('资料类型','kind',reply?{[reply.request.kind]:kinds[reply.request.kind]}:Object.fromEntries(Object.entries(kinds).filter(([k])=>k!=='note')),reply?.request.kind||task?.kind||'text')}${select('共享范围','to',reply?{[reply.owner]:member(reply.owner).name}:ranges(),reply?.owner||(s.custom?'private':'all'))}</div>
+    <div class="two">${select('资料类型','kind',choices,reply?.request.kind||task?.kind||'text')}
+      ${select('共享范围','to',reply?{[reply.owner]:member(reply.owner).name}:ranges(),visibleTo)}</div>
+    <small class="scope-hint"></small>
     ${area('正文或说明','content','','讲解稿中可写「答辩 PPT 需要待审核页面截图。」',true)}
-    <div class="two">${field('版本','version',p.version)}${field('程序包编号','build',p.build,'可空',true)}</div><small>版本和程序包默认为当前值。请核对实际来源后再分享。</small>${s.custom?'<small>选择全体成员后，之后加入的队友也能查看。</small>':''}${foot(reply?'提交给请求人':s.custom?'保存资料':'分享给项目')}`,'add')
+    <details class="more"><summary>版本与程序包 <small>${ver(p)} · 可修改</small></summary>
+      <div class="two">${field('版本','version',p.version)}${field('程序包编号','build',p.build,'可空',true)}</div></details>
+    ${foot(reply?'提交给请求人':s.custom?'保存资料':'分享给项目')}`,'add')
+  const form=modal.querySelector('form')
+  form.elements.title.maxLength=160
+  form.elements.content.maxLength=32000
+  updateScope(form)
+  const drop=form.querySelector('.upload')
+  drop.ondragover=e=>{e.preventDefault();drop.classList.add('drag')}
+  drop.ondragleave=()=>drop.classList.remove('drag')
+  drop.ondrop=e=>{
+    e.preventDefault()
+    drop.classList.remove('drag')
+    if(e.dataTransfer.files.length!==1)return warn(Error('每次请选择一个文件'))
+    const input=form.querySelector('#upload')
+    input.files=e.dataTransfer.files
+    input.dispatchEvent(new Event('change',{bubbles:true}))
+  }
 }
 function taskPopup(n){
-  if(!hasPeers())return popup('材料需求',`<p>${esc(n.title)} · ${esc(n.query)}${kinds[n.kind]}</p>${btn('补充材料','supply','primary','plus',s.tasks.indexOf(n))}${btn('邀请成员','members','outline')}${n.origin?btn('修改讲解稿','script','plain','',n.origin):btn('取消这项需求','cancel-need','plain','',n.id)}`)
+  if(!hasPeers())return popup('材料需求',`<p>${esc(n.title)} · ${esc(n.query)}${kinds[n.kind]}</p>${btn('补充材料','supply','primary','plus',s.tasks.indexOf(n))}${btn('邀请成员','invite','outline')}${n.origin?btn('修改讲解稿','script','plain','',n.origin):btn('取消这项需求','cancel-need','plain','',n.id)}`)
   popup(n.title,`<section class="quote">${esc(n.sourceLine||n.query)}<small>${ver(n)} · ${n.origin?'从你的讲解稿提取':'你添加的需求'}</small></section>
     <p>需要${kinds[n.kind]}，尚未找到内容和版本相符的材料。你可以向队友定向说明缺项。</p>
     ${select('接收人','to',recipients(),s.me==='yi'?'bing':'yi')}
@@ -370,8 +551,15 @@ function taskPopup(n){
 async function previewFile(i){
   if(!i.attachment)return
   const target=$('#attachment')
-  const r=await fetch('/api/file/'+i.id,{headers:headers()})
-  if(!r.ok)throw Error('附件已不可用')
+  let r
+  try{
+    r=await request('/api/file/'+i.id,{headers:headers()})
+    if(!r.ok)throw Error('附件已不可用，请刷新项目并联系分享人。')
+  }catch(e){
+    if(target!==$('#attachment'))return
+    target.innerHTML=btn('重试加载附件','retry-file','outline','sync',i.id)
+    throw e
+  }
   const file=await r.blob()
   if(target!==$('#attachment'))return
   blob=URL.createObjectURL(file)
@@ -436,12 +624,28 @@ async function choose(id,role){
     projectId=old;sessionStorage.demoUser=who||'ding';throw e
   }
 }
+async function enterCreated(id,message){
+  close()
+  try{await choose(id,'jia');notice(message)}
+  catch{
+    localStorage.setItem('ck:recent',id)
+    await lobby()
+    warn(Error(message+'，加载项目详情失败。可以从项目列表重新打开。'))
+  }
+}
 function newProject(){
-  popup('新建项目',`<small>你将成为项目负责人，创建后可邀请成员。</small>${config.real?field('我的显示名','displayName',identity(),'队友看到的名字'):''}
-  ${field('项目名称','name','','例如，软创答辩')}
-  ${field('交付目标','goal','','例如，周五提交演示视频',true)}
-  ${area('核对规则','rule','','可选，每行一个字段，例如「截止时间：周五」',true)}
-  ${foot('创建项目')}`,'create')
+  popup('新建项目',`${field('项目名称','name','','例如，软件创新大赛')}
+    ${config.real?field('我的显示名','displayName',identity(),'队友看到的名字'):''}
+    <details class="more"><summary>交付目标和规则 <small>可稍后填写</small></summary>
+      ${field('交付目标','goal','','例如，周五提交演示视频',true)}
+      ${area('核对规则','rule','','每行一个字段，例如「截止时间：周五」',true)}
+    </details>
+    <small>你是项目负责人，创建后就能邀请队友。</small>${foot('创建项目')}`,'create')
+  const name=modal.querySelector('[name=name]')
+  name.maxLength=60
+  modal.querySelector('[name=goal]').maxLength=180
+  modal.querySelector('[name=rule]').maxLength=300
+  name.focus()
 }
 function searchModal(){
   popup('搜索项目资料',`<input id="quick-find" aria-label="搜索项目资料" placeholder="输入文件名、正文或分享人"><div id="quick-results">${results('')}</div>`)
@@ -501,20 +705,47 @@ async function action(key,k){
   if(busy)return
   const i=s?.items.find(x=>x.id===k)
   switch(key){
+    case 'retry':await boot();break
+    case 'retry-file':await previewFile(i);break
+    case 'dismiss':$('#page-error').replaceChildren();break
+    case 'reconcile':await reconcile();break
     case 'signin':accessScreen(false);break
     case 'signup':accessScreen(true);break
     case 'signout':await api('/api/session',{kind:'out'});localStorage.removeItem('ck:active');sessionStorage.removeItem('ck:join');location.reload();break
     case 'lobby':await lobby();break
     case 'kickcheck':popup('移除成员',`<p>移除 ${user(k)} 后，对方将无法进入项目。已分享的内容会留在项目中。</p><footer>${btn('取消','close','plain')}${btn('确认移除','kick','primary','',k)}</footer>`);break
     case 'kick':await change({type:'kick',id:k},'已移除');manage();break
-    case 'makeinvite':case 'abortinvite':await change({type:'invite',cancel:key==='abortinvite'});manage();break
+    case 'invite':invitePanel();break
+    case 'makeinvite':case 'abortinvite':
+      await change({type:'invite',cancel:key==='abortinvite'})
+      invitePanel();notice(key==='abortinvite'?'原邀请码已失效':'邀请码已生成')
+      break
     case 'copycode':case 'copyurl':{
-      const box=$('#invite')
-      box.value=key==='copycode'?s.invite.code:location.origin+'/#join='+s.invite.code
-      try{await navigator.clipboard.writeText(box.value);notice('已复制，请单独发给队友')}catch{box.select();notice('请按 Ctrl+C 复制')}
+      if(!s.invite||s.invite.expires<=Date.now()){invitePanel();throw Error('邀请已过期，请重新生成')}
+      const text=key==='copycode'?s.invite.code:location.origin+'/#join='+s.invite.code
+      try{await navigator.clipboard.writeText(text);notice(key==='copycode'?'邀请码已复制':'邀请链接已复制')}
+      catch{
+        const label=document.createElement('label')
+        label.textContent='请手动复制'
+        const box=document.createElement('input')
+        box.value=text;box.readOnly=true;label.append(box)
+        modal.querySelector('.manual-copy')?.remove()
+        label.className='manual-copy';modal.querySelector('form').append(label)
+        box.select()
+      }
       break
     }
     case 'join':joinProject();break
+    case 'clear-file':{
+      const form=modal.querySelector('form')
+      form.querySelector('#upload').value=''
+      form.querySelector('.file-state').replaceChildren()
+      form.querySelector('.formats').hidden=false
+      if(form.elements.title.value===form.dataset.autoTitle)form.elements.title.value=form.elements.title.defaultValue
+      if(!form.elements.replyId)form.elements.kind.value=form.dataset.startKind
+      shareInput=null
+      break
+    }
     case 'reply':addPopup(i);break
     case 'supply':addPopup(null,s.tasks[k]);modal.querySelector('form').dataset.supply=k;break
     case 'visibility':visibility(i);break
@@ -523,7 +754,15 @@ async function action(key,k){
     case 'projects':await projects();break
     case 'choose':await choose(k,k==='default'?'ding':'jia');break
     case 'new':newProject();break
-    case 'filter':filter=k;paint();break
+    case 'filter':
+      filter=k;paint()
+      app.querySelector('.seg [aria-pressed=true]').focus({preventScroll:true})
+      break
+    case 'clear-search':{
+      const input=$('#quick-find')||$('#search')
+      input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));input.focus()
+      break
+    }
     case 'find':searchModal();break
     case 'history':popup('交接记录',historyList());break
     case 'draft':addPopup();modal.querySelector('[name=kind]').value='script';break
@@ -533,7 +772,7 @@ async function action(key,k){
       if(stale)await load(true)
       page=k;paint();window.scrollTo(0,0);break
     case 'close':close();if(stale)await load(true);break
-    case 'refresh':await load(true);notice('已刷新');break
+    case 'refresh':await load(true);if(s)notice('已刷新');break
     case 'logout': watcher=null;delete sessionStorage.access;showLogin();break
     case 'members':s.custom?manage():people();break
     case 'switch':people(true);break
@@ -591,7 +830,7 @@ async function send(form){
       values.code=values.code.split('#join=').pop().trim()
       const {id}=await api('/api/join',values)
       localStorage.setItem('ck:nick',values.displayName)
-      await choose(id,'jia');notice('已进入项目')
+      await enterCreated(id,'已进入项目')
       return
     }
     case 'create':{
@@ -599,7 +838,7 @@ async function send(form){
       try{
         const {id}=await api('/api/projects',values)
         if(values.displayName)localStorage.setItem('ck:nick',values.displayName)
-        await choose(id,'jia');notice('项目已创建，可以导入你的第一份讲解稿')
+        await enterCreated(id,'项目已创建')
       }finally{busy=false}
       return
     }
@@ -625,6 +864,8 @@ async function send(form){
       close();$('[name=content]').value=data.suggestion;return
     }
     case 'add':
+      if(!values.content.trim()&&!shareInput)throw Error('请选择文件，或填写正文后保存')
+      if(shareInput?.mime.startsWith('image/')&&values.kind==='video'||shareInput?.mime.startsWith('video/')&&values.kind==='image')throw Error('请核对资料类型与文件是否一致')
       if(s.custom&&['image','video'].includes(values.kind)&&!shareInput?.mime?.startsWith(values.kind+'/'))throw Error('请为截图或录屏选择对应文件。文字说明可以保存为文字资料。')
       filter='all'
       await change({type,item:values,file:shareInput,replyId:values.replyId},values.kind==='script'?'已核对讲解稿，请查看结果':values.to==='private'?'已保存，仅自己可见':'资料已分享',values.kind==='script'?'home':'folder');return
@@ -641,58 +882,99 @@ async function send(form){
 }
 document.addEventListener('click',e=>{
   const b=e.target.closest('button[data-act]')
-  if(b)action(b.dataset.act,b.dataset.key).catch(warn)
+  if(b)runCommand(b,()=>action(b.dataset.act,b.dataset.key))
 })
-document.addEventListener('submit',e=>{e.preventDefault();send(e.target).catch(warn)})
+document.addEventListener('invalid',e=>{
+  const section=e.target.closest('details')
+  if(section)section.open=true
+},true)
+document.addEventListener('submit',e=>{
+  e.preventDefault()
+  if(e.target.dataset.reading)return
+  runCommand(e.submitter,()=>send(e.target))
+})
 document.addEventListener('input',e=>{if(e.target.id==='search')$('#results').innerHTML=results(e.target.value)})
 document.addEventListener('change',async e=>{
+  if(e.target.name==='to'&&e.target.form)updateScope(e.target.form)
   if(e.target.id!=='upload'||!e.target.files[0])return
-  const f=e.target.form
-  const file=e.target.files[0]
+  const f=e.target.form,file=e.target.files[0]
+  const current=()=>f.isConnected&&e.target.files[0]===file
+  const state=f.querySelector('.file-state'),send=f.querySelector('[type=submit]')
   const originalKind=f.elements.kind.value
-  if(!f.elements.replyId)f.elements.kind.value=file.type.startsWith('image/')?'image':file.type.startsWith('video/')?'video':guessKind(file.name)
-  const send=f.querySelector('[type=submit]')
+  f.dataset.startKind??=originalKind
+  f.dataset.reading='true'
   send.disabled=true
   shareInput=null
+  $('#error').replaceChildren()
+  state.innerHTML=spinner('读取 '+file.name)
   try{
     const data=await parseFile(file)
-    if(!f.isConnected || e.target.files[0]!==file)return
-    for(const k of ['title','content']) f.elements[k].value=data[k]
-    if(f.dataset.supply!==undefined&&data.file)f.elements.title.value=s.tasks[f.dataset.supply].query+' · '+file.name
-    if(f.elements.replyId&&data.kind!==originalKind&&!(originalKind==='text'&&['test','script'].includes(data.kind)))throw Error('请上传请求中指定类型的文件')
-    if(!f.elements.replyId&&data.file)f.elements.kind.value=data.kind
-    if(!data.file&&originalKind==='script'&&!f.elements.replyId)f.elements.kind.value='script'
+    if(!current())return
+    if(f.elements.replyId&&data.kind!==originalKind&&!(originalKind==='text'&&['test','script'].includes(data.kind))){
+      throw Error('请上传请求中指定类型的文件')
+    }
+    if(!f.elements.replyId&&f.elements.kind.value===originalKind){
+      f.elements.kind.value=!data.file&&originalKind==='script'?'script':data.kind
+    }
+    if(!f.elements.title.value||f.elements.title.value===f.dataset.autoTitle||f.elements.title.value===f.elements.title.defaultValue){
+      f.dataset.autoTitle=((f.dataset.supply!==undefined&&data.file?s.tasks[f.dataset.supply].query+' · ':'')+data.title).slice(0,160)
+      f.elements.title.value=f.dataset.autoTitle
+    }
+    if(!data.file)f.elements.content.value=data.content
     shareInput=data.file
-  }catch(err){e.target.value='';warn(err)}
-  finally{send.disabled=false}
-})
-try {
-  const init=await fetch('/api/config')
-  config=await init.json()
-  const code=location.hash.match(/^#join=([a-f0-9-]{36})$/i)?.[1]
-  if(code)sessionStorage.setItem('ck:join',code)
-  if(init.status===401)signIn()
-  else if(config.login)accessScreen()
-  else if(config.real){
-    const invite=sessionStorage.getItem('ck:join')
-    const current=localStorage.getItem('ck:active')
-    if(invite){
-      sessionStorage.removeItem('ck:join')
-      history.replaceState(null,'','/')
-      await lobby()
-      joinProject(invite)
-    }else if(current&&current!=='default'){
-      try{await choose(current,'jia')}catch(e){await lobby();notice(e.message)}
-    }else await lobby()
-  }
-  else if(config.demo||sessionStorage.access){
-    if(!config.demo)projectId='default'
-    try{await load(true)}catch(e){
-      if(projectId==='default')throw e
-      projectId='default';localStorage.removeItem('coknow:project');await load(true)
+    state.innerHTML=`${I('check',16)}<span>${esc(file.name)} · ${data.file?Math.max(1,Math.round(file.size/1024))+' KB':'已提取 '+data.content.length+' 字'}</span>${data.file?btn('移除文件','clear-file','plain'):''}`
+    f.querySelector('.formats').hidden=true
+  }catch(err){
+    if(!current())return
+    state.replaceChildren();e.target.value=''
+    f.querySelector('.formats').hidden=false
+    warn(err)
+  }finally{
+    if(f.isConnected&&(current()||!e.target.files[0])){
+      delete f.dataset.reading
+      send.disabled=false
     }
   }
-  else showLogin()
-  setInterval(()=>{if(s&&!busy&&!scanning&&!document.hidden&&!stale)load().catch(warn)},5500)
-  setInterval(syncFolder,15000)
-}catch(e){warn(e)}
+})
+async function boot(){
+  loading('正在打开工作空间')
+  try{
+    const init=await request('/api/config')
+    config=await readJSON(init)
+    if(!init.ok&&init.status!==401)throw Error(config.error||'暂时无法连接工作空间')
+    const code=location.hash.match(/^#join=([a-f0-9-]{36})$/i)?.[1]
+    if(code){sessionStorage.setItem('ck:join',code);history.replaceState(null,'','/')}
+    if(init.status===401)signIn()
+    else if(config.login)accessScreen()
+    else if(config.real){
+      const invite=sessionStorage.getItem('ck:join')
+      const current=localStorage.getItem('ck:active')
+      if(invite){
+        await lobby()
+        joinProject(invite)
+        sessionStorage.removeItem('ck:join')
+      }else if(current&&current!=='default'){
+        try{await choose(current,'jia')}catch(e){await lobby();notice(e.message)}
+      }else await lobby()
+    }
+    else if(config.demo||sessionStorage.access){
+      if(!config.demo)projectId='default'
+      try{await load(true)}catch(e){
+        if(projectId==='default')throw e
+        projectId='default';localStorage.removeItem('coknow:project');await load(true)
+      }
+    }
+    else showLogin()
+    if(!booted){
+      booted=true
+      setInterval(()=>{
+        if(s&&!busy&&!inFlight&&!scanning&&!document.hidden&&!stale)load().catch(warn)
+      },5500)
+      setInterval(syncFolder,15000)
+    }
+  }catch(e){
+    if($('.gate'))warn(e)
+    else unavailable(e)
+  }
+}
+boot()
