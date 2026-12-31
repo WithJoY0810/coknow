@@ -3,3 +3,4 @@
 *.mp4 binary
 *.webm binary
 *.jpg binary
+*.cmd text eol=crlf

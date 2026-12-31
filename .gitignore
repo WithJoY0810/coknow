@@ -11,3 +11,6 @@ Thumbs.db
 *.local
 .vscode/
 .idea/
+
+dist/
+.wrangler/

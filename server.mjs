@@ -1,9 +1,9 @@
 import { createServer } from 'node:http'
 import { randomBytes, createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs'
+import { readdirSync, existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { fresh, view, apply } from './src/flow.mjs'
+import { fresh, view, apply, workspace } from './src/flow.mjs'
 
 const home=fileURLToPath(new URL('.',import.meta.url))
 const resources=new Map([
@@ -13,7 +13,7 @@ const resources=new Map([
   ['/style.css',['public/style.css','text/css']],
   ['/mark.svg',['public/mark.svg','image/svg+xml']],
   ['/art.svg',['public/art.svg','image/svg+xml']],
-  ['/fflate.js',['node_modules/fflate/esm/browser.js','text/javascript']]
+  ...['art','guide-art','word'].map(n=>['/'+n+'.js',['public/'+n+'.js','text/javascript']])
 ])
 const accepted=['image/png','image/jpeg','image/webp','video/mp4','video/webm','text/plain','application/pdf']
 const limit=12*1024*1024
@@ -56,33 +56,10 @@ export async function start({dir=join(home,'.local'),demo=true,port=4173,
   if(demo && host!=='127.0.0.1') throw new Error('演示模式只允许本机访问')
   const folder=join(dir,demo?'demo':'team')
   mkdirSync(folder,{recursive:true,mode:0o700})
-  const db=join(folder,'state.json')
-  let state=initial(db,()=>fresh(demo))
+  const mainFile=join(folder,'state.json')
+  const initialData=initial(mainFile,()=>fresh(demo))
   const keys=demo?{}:initial(join(folder,'members.json'),()=>Object.fromEntries(
-    state.members.map(m=>[m.id,randomBytes(24).toString('base64url')])))
-  function snapshot(who) {
-    const data=view(state,who)
-    data.revision=createHash('sha256').update(JSON.stringify(data)).digest('hex')
-    return data
-  }
-  function commit(who,action) {
-    if(!action||typeof action!=='object'||action.attachment) throw new Error('无效请求')
-    if(action.file) {
-      const {mime,data}=action.file
-      if(action.type!=='add'||!accepted.includes(mime)||typeof data!=='string') throw new Error('不支持这种附件')
-      const buffer=Buffer.from(data,'base64')
-      if(!buffer.length || buffer.length>limit) throw new Error('请选择不超过 12 MB 的附件')
-      action.attachment={mime,bytes:buffer.length}
-    }
-    const next=apply(state,who,action)
-    if(action.file) writeFileSync(join(folder,next.items.at(-1).id+'.bin'),Buffer.from(action.file.data,'base64'),{mode:0o600})
-    store(db,next)
-    const previous=state
-    state=next
-    if(['remove','reset'].includes(action.type)) for(const i of previous.items) {
-      if(i.attachment && !state.items.some(n=>n.id===i.id)) rmSync(join(folder,i.id+'.bin'),{force:true})
-    }
-  }
+    initialData.members.map(m=>[m.id,randomBytes(24).toString('base64url')])))
   const server=createServer(async(req,res)=>{
     const json=(code,obj)=>{res.writeHead(code,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(obj))}
     const fail=(code,error)=>json(code,{error})
@@ -101,9 +78,49 @@ export async function start({dir=join(home,'.local'),demo=true,port=4173,
       }
       if(route==='/api/config') return json(200,{demo,model:!!model})
       if(!route.startsWith('/api/')) return fail(404,'不存在')
-      const who=demo?(req.headers['x-demo-user']||'ding'):Object.keys(keys).find(
+      const id=demo?(req.headers['x-project']||'default'):'default'
+      const who=demo?(id==='default'?(req.headers['x-demo-user']||'ding'):'jia'):Object.keys(keys).find(
         id=>req.headers.authorization==='Bearer '+keys[id])
+      const db=id==='default'?mainFile:/^[a-f0-9]{24}$/.test(id)?join(folder,id+'.json'):null
+      if(!db || !existsSync(db))return fail(404,'未找到项目')
+      const read=()=>JSON.parse(readFileSync(db,'utf8'))
+      let state=read()
       if(!state.members.some(m=>m.id===who)) return fail(401,'需要有效的个人访问码')
+      if(demo && route==='/api/projects'){
+        if(req.method==='POST'){
+          const {name,goal,rule}=await input(req)
+          const key=randomBytes(12).toString('hex')
+          store(join(folder,key+'.json'),workspace(name,goal,rule))
+          return json(201,{id:key})
+        }
+        const ids=readdirSync(folder).filter(f=>/^[a-f0-9]{24}\.json$/.test(f)).map(f=>f.slice(0,-5))
+        return json(200,['default',...ids].map(key=>({
+          id:key,name:JSON.parse(readFileSync(key==='default'?mainFile:join(folder,key+'.json'),'utf8')).project.name
+        })))
+      }
+      function snapshot(who) {
+        const data={...view(state,who),custom:!!state.custom}
+        data.revision=createHash('sha256').update(JSON.stringify(data)).digest('hex')
+        return data
+      }
+      function commit(who,action) {
+        if(!action||typeof action!=='object'||action.attachment) throw new Error('无效请求')
+        if(action.file) {
+          const {mime,data}=action.file
+          if(action.type!=='add'||!accepted.includes(mime)||typeof data!=='string') throw new Error('不支持这种附件')
+          const buffer=Buffer.from(data,'base64')
+          if(!buffer.length || buffer.length>limit) throw new Error('请选择不超过 12 MB 的附件')
+          action.attachment={mime,bytes:buffer.length}
+        }
+        const next=apply(state,who,action)
+        if(action.file) writeFileSync(join(folder,next.items.at(-1).id+'.bin'),Buffer.from(action.file.data,'base64'),{mode:0o600})
+        store(db,next)
+        const previous=state
+        state=next
+        if(['remove','reset'].includes(action.type)) for(const i of previous.items) {
+          if(i.attachment && !state.items.some(n=>n.id===i.id)) rmSync(join(folder,i.id+'.bin'),{force:true})
+        }
+      }
       if(req.method==='GET' && route.startsWith('/api/file/')) {
         const item=view(state,who).items.find(i=>i.id===route.slice(10) && i.attachment)
         if(!item) return fail(404,'附件不可用')
@@ -120,6 +137,7 @@ export async function start({dir=join(home,'.local'),demo=true,port=4173,
       }
       if(route==='/api/data' && req.method==='POST') {
         const {revision,action}=await input(req)
+        state=read()
         if(revision!==snapshot(who).revision) return fail(409,'相关资料已有新变化，请刷新后再确认')
         commit(who,action)
         return json(200,snapshot(who))
@@ -136,9 +154,16 @@ export async function start({dir=join(home,'.local'),demo=true,port=4173,
     stop:()=>new Promise(done=>server.listening?server.close(done):done())}
 }
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
+  if(!process.argv.includes('--team')&&!process.argv.includes('--demo')){
+    const {serve}=await import('./local.mjs')
+    const model=process.env.COKNOW_MODEL
+    const site=await serve({port:Number(process.env.PORT||4173),dir:process.env.COKNOW_DATA,suggest:model?text=>suggest(text,model):null})
+    console.log('同知工作空间 '+site.url)
+  }else{
   const demo=!process.argv.includes('--team')
   const app=await start({demo,dir:process.env.COKNOW_DATA,model:process.env.COKNOW_MODEL,
     port:Number(process.env.PORT||(demo?4173:4174)),host:process.env.COKNOW_HOST||'127.0.0.1'})
   console.log('同知 · '+(demo?'本机演示':'小组试用')+'  '+app.url)
   if(!demo) console.log('个人访问码仅单独交给对应成员，切勿上传或公开截图。',app.keys)
+}
 }
