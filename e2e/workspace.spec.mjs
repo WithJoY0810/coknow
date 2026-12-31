@@ -3,6 +3,7 @@ import { zipSync, strToU8 } from 'fflate'
 import {mkdtemp, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {serve} from '../local.mjs'
 import {start} from '../test/host.mjs'
 let app,dir
 const button=(page,name)=>page.getByRole('button',{name,exact:true})
@@ -18,14 +19,14 @@ test.afterEach(async()=>{
   await rm(dir,{force:true,recursive:true})
 })
 test('从发现旁白不一致，到分别确认 PPT、视频够用',async({page})=>{
-  await expect(page.getByText('提交即占位。',{exact:false}).first()).toBeVisible()
+  await expect(page.locator('.lead p')).toContainText('你写的是「提交即占位」，规则是「审核通过才占位」')
   await click(page,'核对旁白')
   await click(page,'采用当前规则')
   await click(page,'保存讲解稿')
   await expect(button(page,'核对旁白')).toHaveCount(0)
   await click(page,'核对截图')
   await click(page,'确认够用')
-  await expect(page.getByText('已确认',{exact:true}).first()).toBeVisible()
+  await expect(page.locator('.task').filter({hasText:'答辩 PPT'}).locator('.status')).toHaveText('已确认')
   await click(page,'模拟录屏到达')
   await click(page,'核对录屏')
   await click(page,'仅标为收到')
@@ -98,7 +99,7 @@ test('试用模式下两位独立成员共享真实附件，反馈需明确选�
     await click(provider,'添加资料')
     await provider.locator('input[type=file]').setInputFiles({name:'报名.png',mimeType:'image/png',buffer:await provider.screenshot()})
     await click(provider,'分享给项目')
-    await expect(provider.getByText('报名.png',{exact:true})).toBeVisible()
+    await expect(provider.locator('.file-row').getByText('报名.png',{exact:true})).toBeVisible()
     await button(receiver,'刷新项目').click()
     await click(receiver,'核对截图')
     await expect(receiver.getByAltText('共享图片')).toBeVisible()
@@ -110,4 +111,27 @@ test('试用模式下两位独立成员共享真实附件，反馈需明确选�
     await click(provider,'交接台')
     await expect(provider.getByText(/可以用于答辩结尾/).first()).toBeVisible()
   } finally {await provider.close();await receiver.close()}
+})
+
+test('本机账号注册后能创建空项目，刷新及重开仍保留项目',async({page})=>{
+  await app.stop()
+  app=await serve({port:0,dir,publicOrigin:''})
+  await page.goto(app.url)
+  await click(page,'第一次使用，注册账号')
+  await page.getByLabel('用户名').fill('workspace-test')
+  await page.getByLabel('密码').fill('local-test-only')
+  await click(page,'注册并进入')
+  await click(page,'开始创建')
+  await page.getByLabel('我的显示名').fill('小林')
+  await page.getByLabel('项目名称').fill('软创答辩')
+  await click(page,'创建项目')
+  const project=button(page,'切换项目')
+  await expect(project).toHaveText('软创答辩')
+  await expect(button(page,'添加第一份资料')).toBeVisible()
+  await page.reload()
+  await expect(project).toHaveText('软创答辩')
+  await click(page,'工作空间')
+  await click(page,'打开最近项目')
+  await expect(project).toHaveText('软创答辩')
+  await expect(button(page,'添加第一份资料')).toBeVisible()
 })
