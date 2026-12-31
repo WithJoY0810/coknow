@@ -52,9 +52,11 @@ export function extract(content) {
 
 // Keep the explanation on the exact code path that admitted a candidate.
 function matchReason(target,item) {
+  // A request is an instruction, never the material it asks for.
+  if(item.request)return null
   if(item.version!==target.version || target.kind!==item.kind ||
      (target.build && target.build!==item.build))return null
-  if(target.id && item.forNeed===target.id && item.to===target.owner)return {by:'reply'}
+  if(item.replyId)return target.id && item.forNeed===target.id && item.to===target.owner?{by:'reply'}:null
   const title=item.title.toLowerCase(),content=item.content.toLowerCase()
   const locate=(word,by)=>title.includes(word)?{by,word,in:'title'}:content.includes(word)?{by,word,in:'content'}:null
   const exact=locate(target.query.trim().toLowerCase(),'phrase')
@@ -85,12 +87,17 @@ function tasksFor(s, who, items) {
     const target={...n,build:p.build}
     const candidates=items.filter(i=>match(target,i)).reverse()
     const previous=s.reviews.findLast(r=>r.id===n.id && r.owner===who && candidates.some(i=>i.id===r.item))
-    let candidate=candidates[0]
+    let candidate=candidates.find(i=>i.replyId)||candidates[0]
     let status=candidate?'ready':'waiting'
     if (previous) {
       if(previous.result==='accepted') {
-        candidate=candidates.find(i=>i.id===previous.item)
-        status=previous.signature===signature(p,n)?'accepted':'recheck'
+        const confirmed=candidates.find(i=>i.id===previous.item)
+        // A new delivery on the same request needs a fresh decision.
+        if(candidate.replyId&&candidate.replyId===confirmed.replyId&&candidate.id!==confirmed.id)status='recheck'
+        else{
+          candidate=confirmed
+          status=previous.signature===signature(p,n)?'accepted':'recheck'
+        }
       } else if (previous.item===candidate?.id) status=previous.result
     }
     const evidence=candidate?matchReason(target,candidate):null
@@ -140,10 +147,36 @@ function issues(s,who,items,tasks) {
   return {conflicts,testResult,canStart,opportunity,checks}
 }
 
+// Generated need IDs can contain a whole sentence from a private script.
+// Only the requester sees that link. Everyone else works with an opaque request ID.
+function visibleItems(s,who){
+  const active=new Set(s.members.filter(m=>!m.left).map(m=>m.id))
+  const visible=s.items.filter(i=>i.owner===who||i.to===who||(i.to==='all'&&!i.personal))
+  const current=new Set(s.needs.filter(n=>n.version===s.project.version).map(n=>n.id))
+  const linked=new Set(visible.filter(i=>i.request).map(i=>i.request.task.split('|')[0]))
+  for(const script of s.items){
+    if(script.kind==='script'&&linked.has(script.id)&&script.version===s.project.version)
+      for(const n of extract(script.content))current.add(script.id+'|'+n.sourceLine)
+  }
+  return visible.map(i=>{
+    if(i.request){
+      const open=current.has(i.request.task)&&active.has(i.to)&&active.has(i.owner)&&
+        i.version===s.project.version&&i.build===s.project.build
+      const request=i.owner===who?{...i.request,open}:{kind:i.request.kind,open}
+      return {...i,request}
+    }
+    if(i.replyId&&i.to!==who){
+      const {forNeed,...delivery}=i
+      return delivery
+    }
+    return i
+  })
+}
+
 // All derived information must be calculated from the viewer's accessible evidence.
 export function view(s,who) {
-  check(s.members.some(m=>m.id===who),'请选择有效成员')
-  const items=s.items.filter(i=>i.owner===who||i.to===who||(i.to==='all'&&!i.personal))
+  check(s.members.some(m=>m.id===who&&!m.left),'请选择有效成员')
+  const items=visibleItems(s,who)
   const tasks=tasksFor(s,who,items)
   const answers={}
   if(s.custom){
@@ -213,11 +246,15 @@ export function apply(state,who,action) {
       check(meta.content||action.attachment,'需要内容或附件')
       if(action.requestId){
         const task=v.tasks.find(n=>n.id===action.requestId)
-        check(task&&meta.to!=='all'&&meta.kind==='text','请选择接收人和有效需求')
+        check(task&&!action.replyId&&ids.includes(meta.to)&&meta.kind==='text','请选择接收人和有效需求')
+        check(meta.version===p.version&&meta.build===p.build,'版本已更新，请重新发送请求')
+        check(!v.items.some(i=>i.owner===who&&i.request?.open&&i.request.task===task.id),'这项需求已发给队友，请先撤回原请求')
         meta.request={task:task.id,kind:task.kind,query:task.query}
       }
       if(action.replyId){
-        const request=v.items.find(i=>i.id===action.replyId && i.to===who && i.request)
+        check(v.items.some(i=>i.id===action.replyId&&i.to===who&&i.request?.open),'请求已失效，请联系发起人')
+        const request=s.items.find(i=>i.id===action.replyId)
+        check(meta.version===p.version&&meta.build===p.build,'请按请求的版本和程序包交付')
         check(request&&meta.to===request.owner&&meta.kind===request.request.kind,'请按请求类型回复给原请求人')
         meta.forNeed=request.request.task
         meta.replyId=request.id
