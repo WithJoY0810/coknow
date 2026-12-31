@@ -9,10 +9,8 @@ export async function parseFile(file) {
   if(/\.(md|txt|docx)$/i.test(name)) {
     let content=''
     if(/\.docx$/i.test(name)){
-      const {unzipSync}=await import('/fflate.js')
-      const xml=unzipSync(new Uint8Array(await file.arrayBuffer()),{
-        filter:f=>f.name==='word/document.xml' && f.originalSize<4000000
-      })['word/document.xml']
+      const {wordXml}=await import('./word.js')
+      const xml=await wordXml(await file.arrayBuffer())
       if(!xml) throw Error('未读到 Word 正文，或正文过大')
       const doc=new DOMParser().parseFromString(new TextDecoder().decode(xml),'application/xml')
       content=Array.from(doc.getElementsByTagNameNS('*','p'),p=>
@@ -21,15 +19,17 @@ export async function parseFile(file) {
     if(!content.trim()||content.length>32000) throw Error('请选取 1 至 32000 字的正文')
     return {title:name,kind:guessKind(name),content}
   }
-  if(!['image/png','image/jpeg','image/webp','video/mp4','video/webm','application/pdf'].includes(file.type)) throw Error('无法读取此格式')
+  const office={pptx:'application/vnd.openxmlformats-officedocument.presentationml.presentation',xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',csv:'text/csv',zip:'application/zip'}
+  const mime=office[name.split('.').pop().toLowerCase()]||file.type
+  if(![...Object.values(office),'image/png','image/jpeg','image/webp','video/mp4','video/webm','application/pdf'].includes(mime)) throw Error('无法读取此格式')
   const data=await new Promise((ok,fail)=>{
     const r=new FileReader()
     r.onload=()=>ok(r.result.split(',')[1])
     r.onerror=()=>fail(Error('附件读取失败'))
     r.readAsDataURL(file)
   })
-  return {title:name,content:'',kind:file.type.startsWith('image')?'image':file.type.startsWith('video')?'video':'text',
-    file:{mime:file.type,data}}
+  return {title:name,content:'',kind:mime.startsWith('image')?'image':mime.startsWith('video')?'video':'text',
+    file:{mime,data}}
 }
 export function excerpt(content) {
   const lines=content.split(/[\n。！？]/).map(s=>s.trim()).filter(Boolean)
