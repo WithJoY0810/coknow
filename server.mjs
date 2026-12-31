@@ -151,7 +151,12 @@ export async function start({dir=join(home,'.local'),demo=true,port=4173,
   })
   await new Promise((ok,reject)=>server.once('error',reject).listen(port,host,ok))
   return {url:'http://'+host+':'+server.address().port,keys,
-    stop:()=>new Promise(done=>server.listening?server.close(done):done())}
+    stop:()=>new Promise(done=>{
+      if(!server.listening)return done()
+      server.close(done)
+      // A browser can preconnect without ever sending an HTTP request.
+      server.closeAllConnections()
+    })}
 }
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
   if(!process.argv.includes('--team')&&!process.argv.includes('--demo')){

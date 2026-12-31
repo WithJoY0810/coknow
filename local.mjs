@@ -85,5 +85,9 @@ export async function serve({dir=join(root,'.local','workspace'),port=4173,sugge
     }
   })
   await new Promise((ok,no)=>server.once('error',no).listen(port,'127.0.0.1',ok))
-  return {url:publicOrigin||'http://127.0.0.1:'+server.address().port,stop:()=>new Promise(resolve=>server.close(()=>{db.close();resolve()}))}
+  return {url:publicOrigin||'http://127.0.0.1:'+server.address().port,stop:()=>new Promise(resolve=>{
+    server.close(()=>{db.close();resolve()})
+    // Release unused browser preconnections as well as keep-alive sockets.
+    server.closeAllConnections()
+  })}
 }

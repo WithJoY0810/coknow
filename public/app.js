@@ -2,26 +2,8 @@ import {parseFile,excerpt,scan,guessKind} from './files.js'
 const $=s=>document.querySelector(s)
 const app=$('#app'),modal=$('#modal')
 const esc=v=>String(v??'').replace(/[<>&"']/g,x=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[x]))
-const drawings={
- home:'M3 3h7v8H3z M14 3h7v5h-7z M3 15h7v6H3z M14 12h7v9h-7z',
- folder:'M3 19V5q0-1 1-1h5l3 3h8q1 0 1 1v11q0 1-1 1H4q-1 0-1-1 M3 10h18',
- ai:'M10 4q0 8-7 9 7 1 7 8 1-7 8-8-7-1-8-9 M19 2v6m-3-3h6',
- settings:'M3 6h8m4 0h6M3 17h3m4 0h11 M11 3h4v6h-4zM6 14h4v6H6z',
- plus:'M5 12h14M12 5v14',arrow:'M5 12h14m-5-5 5 5-5 5',right:'m9 6 6 6-6 6',
- check:'m4 12 5 5 11-11',down:'m6 9 6 6 6-6',close:'m6 6 12 12M6 18 18 6',
- video:'M3 6h13v12H3z M16 10l5-3v10l-5-3z',image:'M3 4h18v16H3z M4 16l5-5 5 5 3-3 4 4 M16 8h.2',
- text:'M6 3h8l5 5v13H5V3z M13 3v6h6 M9 13h6m-6 4h4',
- note:'M4 4h16v13H9l-5 4z M8 9h8m-8 4h5',
- test:'M9 3h6m-5 0v7l-6 9q-1 2 2 2h12q3 0 2-2l-6-9V3 M7 15h10',
- alert:'M12 4 2 21h20L12 4z M12 10v4m0 3v.1',
- lock:'M5 10h14v11H5zM8 10V7a4 4 0 018 0v3m-4 4v3',
- reset:'M4 10a8.5 8.5 0 111 7M4 4v6h6',
- team:'M3 21v-2a6 5 0 0112 0v2 M13 7a4 4 0 11-8 0 4 4 0 018 0 M16 4a4 4 0 010 7m2 4q4 0 4 6',
- swap:'M4 8h16l-4-4M20 16H4l4 4',clock:'M21 12a9 9 0 11-18 0 9 9 0 0118 0M12 7v5l3 2',
- search:'M17 10a7 7 0 11-14 0 7 7 0 0114 0m-2 5 6 6',sync:'M3 10a9 9 0 0115-5l3 3m0-5v5h-5M21 14a9 9 0 01-15 5l-3-3m0 5v-5h5',
- play:'M7 4l13 8-13 8Z',link:'m8 16 8-8m-7-1 2-2a6 6 0 018 8l-2 2M7 9l-2 2a6 6 0 008 8l2-2',
-}
-const icon=(name,size=18)=>`<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${drawings[name==='script'?'text':name]||drawings.text}"/></svg>`
+const icon=(name,size=18)=>I(name==='script'||name==='text'?'file':name,size)
+const brand=()=>`<div class="brand">${logo}<b>同知</b><small>CoKnow</small></div>`
 const btn=(label,act,style='',symbol='',data='')=>`<button type="button" data-act="${act}" data-key="${esc(data)}" class="${style}">${symbol?icon(symbol):''}${esc(label)}</button>`
 const kinds={text:'文字资料',script:'讲解稿',test:'测试记录',image:'截图',video:'录屏',note:'个人 AI 摘录'}
 const status={ready:'待确认',waiting:'缺材料',received:'已收到',accepted:'已确认',rejected:'待补充',recheck:'需复查'}
@@ -51,6 +33,10 @@ async function api(path='/api/data',body) {
   }
   return data
 }
+function clearNotice(){
+  clearTimeout(timer)
+  $('#toast').textContent=''
+}
 function notice(text){
   const box=modal.open?$('#error'):$('#toast')
   box.textContent=text
@@ -65,7 +51,7 @@ function close(){
   shareInput=null
 }
 function popup(title,body,submitAction='') {
-  modal.innerHTML=`<div class="spread"><h2 id="modal-title">${esc(title)}</h2><button aria-label="关闭" data-act="close" class="plain">${icon('close')}</button></div>
+  modal.innerHTML=`<div class="spread dialog-head"><h2 id="modal-title">${esc(title)}</h2><button aria-label="关闭" data-act="close" class="plain">${icon('close')}</button></div>
     <form data-do="${submitAction}">${body}<p id="error" role="alert"></p></form>`
   if(!modal.open) modal.showModal()
   modal.scrollTop=0
@@ -87,7 +73,8 @@ async function change(action,msg='',goto=page){
 function showLogin(){
   s=null
   close()
-  app.innerHTML=`<main class="login"><form data-do="login" class="panel"><img src="/mark.svg" width="42" alt=""><h1>加入同知</h1><p>请使用项目负责人单独给你的个人访问码。</p><label>个人访问码<input type="password" name="code" required autocomplete="off"></label>${submit('进入项目')}</form></main>`
+  app.innerHTML=entry(`<h2>加入同知</h2><p>请输入项目负责人单独发给你的访问码。</p>
+    <form data-do="login"><label>个人访问码<input type="password" name="code" required autocomplete="off"></label>${submit('进入项目')}</form>`)
 }
 async function load(reset=false){
   const request=++epoch
@@ -106,24 +93,39 @@ const hasPeers=()=>activeMembers().length>1
 const scope=i=>i.to==='private'?'仅自己':i.to==='all'?'项目全员':'定向给 '+user(i.to)
 const ranges=()=>({...s.custom?{private:'仅自己'}:{},all:'全体项目成员',...recipients()})
 const identity=()=>config.display||localStorage.getItem('ck:nick')||''
+function entry(body){
+  return `<main class="entry">
+    <section class="welcome">
+      ${brand()}
+      <div class="pitch">
+        <span class="eyeline">${I('map',17)} 大学生团队协作</span>
+        <h1>队友发来的资料，<br>够你继续做了吗？</h1>
+        <p>把需求和资料放在一起。同知帮你匹配版本、发现分歧，最后由你确认能不能用。</p>
+      </div>
+      <div class="horizon">${campus('arrival')}${bot('happy','hello')}</div>
+    </section>
+    <section class="gate"><div>${body}</div></section>
+  </main>`
+}
 function accessScreen(register=false){
-  app.innerHTML=`<div class="gate"><section><div class="brand">${logo}<b>同知</b><small>CoKnow</small></div>
-    <h1>${register?'创建本机账号':'登录工作空间'}</h1>
-    <p>项目和文件保存在运行同知的服务器上。</p>
+  app.innerHTML=entry(`<h2>${register?'创建本机账号':'登录工作空间'}</h2>
+    <p>${register?'注册后可以创建项目，或加入队友的项目。':'继续你的课程作业、项目开发或竞赛协作。'}</p>
     <form data-do="auth"><input type="hidden" name="kind" value="${register?'register':'login'}">
-    <label>用户名<input autocomplete="username" name="name" required maxlength="20"></label>
+    <label>用户名<input autocomplete="username" name="name" required maxlength="20" placeholder="输入用户名"></label>
     <label>密码<input type="password" autocomplete="${register?'new-password':'current-password'}" name="password" minlength="8" required placeholder="至少 8 位"></label>
-    ${submit(register?'注册并进入':'登录')}${btn(register?'已有账号，去登录':'第一次使用，注册账号',register?'signin':'signup','plain')}</form></section></div>`
+    ${submit(register?'注册并进入':'登录')}${btn(register?'已有账号，去登录':'第一次使用，注册账号',register?'signin':'signup','plain')}</form>
+    <small class="storage">${icon('lock',15)} 项目和文件保存在运行同知的服务器上。</small>`)
 }
 async function lobby(){
-  epoch++;watcher=null;stale=false;close();s=null
+  epoch++;watcher=null;stale=false;close();clearNotice();s=null
+  document.title='工作空间 · 同知 CoKnow'
   const projects=await api('/api/projects')
   const latest=projects.findIndex(p=>p.id===localStorage.getItem('ck:recent'))
   if(latest>0)projects.unshift(projects.splice(latest,1)[0])
   localStorage.removeItem('ck:active')
   app.innerHTML=`<div class="shell front"><aside>
-    <div class="brand">${logo}<b>同知</b><small>CoKnow</small></div>
-    <div class="space-name">工作空间</div>
+    ${brand()}
+    <div class="space-name">${icon('home',17)} 工作空间</div>
     <div class="shelf">${projects.map(p=>btn(p.name,'choose','plain','folder',p.id)).join('')||'<small>暂无项目</small>'}</div>
     <div class="side-end">${btn('体验示例项目','choose','plain','play','default')}
     ${config.local?btn('退出账号','signout','plain','swap'):''}</div>
@@ -177,26 +179,27 @@ function addPersonalNote(){
   return change({type:'add',item:{kind:'note',title:content.slice(0,24),content,to:'private',version:s.project.version,build:s.project.build}},'摘录已保存，仅自己可见','folder')
 }
 function signIn(){
-  app.innerHTML='<div class="gate"><section><h1>登录同知</h1><p>登录后可以创建或加入项目。</p><a target="_top" href="/signin-with-chatgpt?return_to=/">使用 ChatGPT 登录</a></section></div>'
+  app.innerHTML=entry('<h2>登录同知</h2><p>登录后可以创建或加入项目。</p><a class="primary" target="_top" href="/signin-with-chatgpt?return_to=/">使用 ChatGPT 登录</a>')
 }
 let projectId=localStorage.getItem('coknow:project')||'default', filter='all',epoch=0
 const actIcon=(name,key,label)=>`<button class="plain" title="${label}" aria-label="${label}" data-act="${key}">${I(name,19)}</button>`
 function paint(){
   const me=member(s.me), p=s.project
+  document.title=links[page]+' · '+p.name+' · 同知'
   const project=`<button class="pick" data-act="projects" aria-label="切换项目">
     <span class="tile">${I('cube',21)}</span><span>${esc(p.name)}</span>${I('down',16)}</button>`
   const quick=s.items.slice(-4).reverse()
   app.innerHTML=`<div class="shell"><aside>
-    <div class="brand">${logo}<b>同知</b><small>CoKnow</small></div>
+    ${brand()}
     <div class="space-name">${config.real?btn('工作空间','lobby','plain','home'):'<span>工作空间</span>'}${s.demo||config.real?actIcon('plus','new','新建项目'):''}</div>
     ${project}
-    <nav>${Object.entries(links).map(([key,label])=>btn(label,'nav',page===key?'current':'',key,key)).join('')}</nav>
+    <nav aria-label="项目导航">${Object.entries(links).map(([key,label])=>`<button type="button" data-act="nav" data-key="${key}" ${page===key?'aria-current="page"':''}>${icon(key==='home'?'inbox':key)}${label}</button>`).join('')}</nav>
     <div class="quick"><div class="space-name"><span>最近资料</span></div>
       ${quick.map(i=>`<button data-act="file" data-key="${esc(i.id)}">${icon(i.kind,17)}<span>${esc(i.title)}</span></button>`).join('')||'<small>添加的资料会出现在这里</small>'}
     </div>
     <div class="side-end">
       <div class="mode">${I('lock',15)}${s.demo?'仅供体验 · 示例项目':s.custom?activeMembers().length+' 名项目成员':'小组试用 · 独立身份'}</div>
-      ${s.demo?s.custom?'':btn('重置演示','reset','plain','reset'):config.real?btn('我的项目','lobby','plain','folder'):btn('退出项目','logout','plain','swap')}
+      ${s.demo?s.custom?'':btn('重置演示','reset','plain','reset'):config.real?'':btn('退出项目','logout','plain','swap')}
       <div class="account">${avatar(s.me)}<div><strong>${user(s.me)}</strong><small>${esc(me.role)}</small></div>
       ${s.demo?actIcon('switch','switch','切换成员'):config.local?actIcon('switch','signout','退出账号'):''}</div>
     </div></aside>
@@ -267,14 +270,16 @@ function dashboard(){
   const [head,sub,cta]=recommendation()
   const done=s.tasks.length-pending.length
   const shots=s.demo&&!s.custom&&waiting&&s.me==='ding'
-  return `<div class="spread intro"><div class="greeting"><h1>${user(s.me)}，你好</h1><span>${esc(p.goal||p.name)}</span></div><span class="build">${ver(p)} <i></i> ${s.demo?'示例项目':s.custom?activeMembers().length+' 人协作':'小组项目'}</span></div>
-  <section class="scene">
-    ${campus('view')}${bot('happy','mate')}
+  return `<div class="spread intro">
+    <div class="greeting"><h1>交接台</h1><span>${esc(p.goal||p.name)}</span></div>
+    <span class="build">${ver(p)} <i></i> ${s.demo?'示例项目':s.custom?activeMembers().length+' 人协作':'小组项目'}</span></div>
+  <section class="focus ${s.conflicts.length?'attention':''}" aria-label="当前建议">
     <div class="lead">
-      <div class="eyeline">${I('ai',18)} 同知 AI <span></span> ${s.conflicts.length?'请你核对':'交接建议'}</div>
+      <div class="eyeline">${s.conflicts.length?I('alert',16)+' 需要你核对':I('flag',16)+' 下一步'}</div>
       <h2>${head}</h2><p>${sub}</p>
-      <div class="actions">${cta}${btn('查看依据','why','explain')}</div>
+      <div class="actions">${cta}${btn('查看依据','why','explain','info')}</div>
     </div>
+    <img class="handoff-art" src="/art.svg" alt="">
   </section>
   <div class="grid board"><div class="stack">${requests()}
     <section class="panel handoffs">
@@ -290,13 +295,17 @@ function dashboard(){
     ${s.feedback.length?`<section class="panel"><h2>队友的反馈</h2>${s.feedback.slice(-3).reverse().map(r=>`<div class="sent"><small>${user(r.owner)} · ${esc(s.items.find(i=>i.id===r.item).title)} · ${status[r.result]}</small><p>${esc(r.reason)}</p></div>`).join('')}</section>`:''}
     ${s.opportunity?`<section class="panel"><h2>提前准备录屏</h2><p>${user(s.opportunity.owner)} 计划测试审批流程，可以请对方顺手录下全过程。</p>${btn('查看计划','file','plain','',s.opportunity.id)}</section>`:''}
     ${question?questionBox():''}
-    </div><div class="stack">
-    <section class="panel worklog"><div class="spread"><h2>同知做了什么</h2>${actIcon('info','why','了解判断范围')}</div>${historyRows()}</section>
-    <section class="panel recent"><div class="spread"><h2>最近资料</h2>${btn('全部资料','nav','plain','','folder')}</div>${s.items.slice(-3).reverse().map(fileRow).join('')||'<p>还没有可见资料</p>'}</section>
+    </div><div class="stack rail">
+    <section class="panel worklog"><div class="spread"><h2>自动核对</h2>${actIcon('info','why','了解判断范围')}</div>${historyRows()}</section>
+    <section class="panel conditions"><div class="spread"><h2>交付条件</h2>${btn('查看设置','nav','plain','','settings')}</div>
+      <small>${ver(p)} · ${p.split?'允许分段录制':'未开启分段录制'}</small>
+      <p>${esc(p.rule||'负责人可在项目设置中填写需要核对的规则。')}</p>
+    </section>
     </div></div>`
 }
 function fileRow(i){
-  return `<button class="file-row" data-act="file" data-key="${esc(i.id)}">${tag(i.kind)}<span class="grow"><strong>${esc(i.title)}</strong><small>${user(i.owner)} · ${ver(i)} · ${scope(i)}</small></span>${icon('right',16)}</button>`
+  return `<button class="file-row" data-act="file" data-key="${esc(i.id)}">${tag(i.kind)}<span class="grow"><strong>${esc(i.title)}</strong><small>${user(i.owner)} · ${ver(i)}</small></span>
+    <small class="scope">${I(i.to==='private'?'lock':i.to==='all'?'team':'link',15)}${scope(i)}</small>${icon('right',16)}</button>`
 }
 function questionBox(){
   const answers=Object.entries(s.answers)
@@ -304,7 +313,7 @@ function questionBox(){
 }
 function library(){
   return title('这里仅显示你有权查看的资料。',btn(watcher?'停止同步':'同步目录','watch','outline','sync'))+
-    `<section class="panel"><label class="search">${icon('search')}<input type="search" id="search" placeholder="搜索文件名、正文或分享人" aria-label="搜索资料"></label>
+    `<section class="panel library"><label class="search">${icon('search')}<input type="search" id="search" placeholder="搜索文件名、正文或分享人" aria-label="搜索资料"></label>
     <div id="results">${results('')}</div></section>`
 }
 function results(q){
@@ -422,7 +431,7 @@ async function choose(id,role){
     s=data
     if(config.real&&id!=='default')localStorage.setItem('ck:recent',id)
     localStorage.setItem(config.real?'ck:active':'coknow:project',id)
-    stale=false;filter='all';page='home';close();paint();window.scrollTo(0,0)
+    stale=false;filter='all';page='home';close();clearNotice();paint();window.scrollTo(0,0)
   }catch(e){
     projectId=old;sessionStorage.demoUser=who||'ding';throw e
   }
@@ -519,7 +528,7 @@ async function action(key,k){
     case 'history':popup('交接记录',historyList());break
     case 'draft':addPopup();modal.querySelector('[name=kind]').value='script';break
     case 'nav':
-      close()
+      close();clearNotice()
       filter='all'
       if(stale)await load(true)
       page=k;paint();window.scrollTo(0,0);break

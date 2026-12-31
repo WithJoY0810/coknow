@@ -1,6 +1,6 @@
 {
   "name": "coknow",
-  "version": "0.1.0",
+  "version": "0.6.1",
   "private": true,
   "description": "同知 · 学生团队的工作交接助手",
   "type": "module",

@@ -1,4 +1,12 @@
 const icons={
+settings:'M3 6h8m4 0h6M3 17h3m4 0h11 M11 3h4v6h-4zM6 14h4v6H6z',
+note:'M4 4h16v13H9l-5 4z M8 9h8m-8 4h5',
+test:'M9 3h6m-5 0v7l-6 9q-1 2 2 2h12q3 0 2-2l-6-9V3 M7 15h10',
+swap:'M4 8h16l-4-4M20 16H4l4 4',
+team:'M3 21v-2a6 5 0 0112 0v2 M13 7a4 4 0 11-8 0 4 4 0 018 0 M16 4a4 4 0 010 7m2 4q4 0 4 6',
+sync:'M3 10a9 9 0 0115-5l3 3m0-5v5h-5M21 14a9 9 0 01-15 5l-3-3m0 5v-5h5',
+arrow:'M5 12h14m-5-5 5 5-5 5',
+
 home:'M3 4h7v7H3z M14 4h7v4h-7z M3 15h7v6H3z M14 12h7v9h-7z',
 map:'M9 5a3 3 0 1 0 6 0 3 3 0 1 0-6 0M2 18a3 3 0 1 0 6 0 3 3 0 1 0-6 0M16 18a3 3 0 1 0 6 0 3 3 0 1 0-6 0M12 8v4H5v3m7-3h7v3',
 file:'M5 3h9l5 5v13H5z M14 3v6h5M9 13h6M9 17h5',
@@ -22,8 +30,8 @@ eye:'M2 12Q12 -3 22 12Q12 27 2 12M9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
 info:'M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0M12 11v6M12 7v.5',
 alert:'M12 3L1.8 20h20.4zM12 9v4m0 3v.5',chat:'M4 3h16a2 2 0 0 1 2 2v12H9l-6 4v-16q0-2 1-2M8 9h8M8 13h5'
 }
-const I=(k,w=19)=>`<svg class="ico" width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${icons[k]}"/></svg>`
-const logo='<svg width="36" height="36" viewBox="0 0 40 40" fill="none"><rect width="40" height="40" rx="12" fill="#08795f"/><path d="M25 10C9 2 3 25 17 26l6 0-4 6" stroke="#fff" stroke-width="3.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M15 30c16 8 22-15 8-16h-6l4-6" stroke="#97ebbf" stroke-width="3.7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="20" cy="20" r="2" fill="white"/></svg>'
+const I=(k,w=19)=>`<svg class="ico" width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${icons[k]||icons.file}"/></svg>`
+const logo='<img src="/mark.svg" width="34" height="34" alt="">'
 const names=['林夏','苏禾','陈一舟','陆远'],jobs=['答辩材料','前端开发','产品负责人','后端与测试']
 function av(j,w=32){
 let bg=['#ffd7ae','#c5e3fc','#d9dbfc','#d6eacb'][j], hair=['#472c26','#30282a','#272638','#283132'][j],skin=['#ffceac','#fbceab','#f4bc90','#f6cbac'][j]
