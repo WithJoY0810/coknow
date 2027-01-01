@@ -54,7 +54,12 @@ export function extract(content) {
 function matchReason(target,item) {
   if(item.request || item.version!==target.version || target.kind!==item.kind ||
      (target.build && target.build!==item.build))return null
-  if(target.id && item.forNeed===target.id && item.to===target.owner)return {by:'reply'}
+  if(item.replyId){
+    if(item.to!==target.owner || item.build!==target.build)return null
+    if(target.id && item.forNeed===target.id)return {by:'reply'}
+    // Reusing a directed reply for another purpose requires the recipient's opt-in.
+    if(!target.reuseReplies)return null
+  }
   const title=item.title.toLowerCase(),content=item.content.toLowerCase()
   const locate=(word,by)=>title.includes(word)?{by,word,in:'title'}:content.includes(word)?{by,word,in:'content'}:null
   const exact=locate(target.query.trim().toLowerCase(),'phrase')
@@ -98,12 +103,17 @@ function tasksFor(s, who, items) {
     const target={...n,build:p.build}
     const candidates=items.filter(i=>match(target,i)).reverse()
     const previous=s.reviews.findLast(r=>r.id===n.id && r.owner===who && candidates.some(i=>i.id===r.item))
-    let candidate=candidates[0]
+    let candidate=candidates.find(i=>i.replyId&&i.forNeed===n.id)||candidates[0]
     let status=candidate?'ready':'waiting'
     if (previous) {
       if(previous.result==='accepted') {
-        candidate=candidates.find(i=>i.id===previous.item)
-        status=sameConditions(previous.signature,p,n)?'accepted':'recheck'
+        const confirmed=candidates.find(i=>i.id===previous.item)
+        // A new delivery on the same request needs a fresh decision.
+        if(candidate.replyId&&candidate.replyId===confirmed.replyId&&candidate.id!==confirmed.id)status='recheck'
+        else{
+          candidate=confirmed
+          status=sameConditions(previous.signature,p,n)?'accepted':'recheck'
+        }
       } else if (previous.item===candidate?.id) status=previous.result
     }
     const evidence=candidate?matchReason(target,candidate):null
@@ -183,9 +193,9 @@ function issues(s,who,items,tasks) {
 
 // Only an explicitly shared review of this exact delivery can reopen a request.
 // A private judgment, or a review for a different purpose, is invisible here.
-function deliveryInfo(s,request){
+function deliveryInfo(s,request,current){
   if(request.declined)return {delivery:'declined'}
-  if(request.version!==s.project.version||request.build!==s.project.build||
+  if(!current.has(request.request.task)||request.version!==s.project.version||request.build!==s.project.build||
     s.members.some(m=>m.left&&(m.id===request.to||m.id===request.owner)))return {delivery:'closed'}
   const reply=s.items.findLast(i=>i.replyId===request.id)
   if(!reply)return {delivery:'open'}
@@ -196,8 +206,20 @@ function deliveryInfo(s,request){
 // Internal links for auto-extracted needs may contain an entire private sentence.
 // Strip them before deriving candidates, conflicts or any other response fields.
 function visibleItems(s,who){
-  return s.items.filter(i=>i.owner===who||i.to===who||(i.to==='all'&&!i.personal)).map(i=>{
-    if(i.request)return {...i,...deliveryInfo(s,i),request:i.owner===who?i.request:{kind:i.request.kind}}
+  const visible=s.items.filter(i=>i.owner===who||i.to===who||(i.to==='all'&&!i.personal))
+  const current=new Set(s.needs.filter(n=>n.version===s.project.version).map(n=>n.id))
+  const linked=new Set(visible.filter(i=>i.request).map(i=>i.request.task.split('|')[0]))
+  for(const script of s.items){
+    if(script.kind==='script'&&linked.has(script.id)&&script.version===s.project.version)
+      for(const n of extract(script.content))current.add(script.id+'|'+n.sourceLine)
+  }
+  return visible.map(i=>{
+    if(i.request){
+      const info=deliveryInfo(s,i,current)
+      const open=info.delivery!=='closed'&&info.delivery!=='declined'
+      const request=i.owner===who?{...i.request,open}:{kind:i.request.kind,open}
+      return {...i,...info,request}
+    }
     if(i.forNeed && i.to!==who){
       const {forNeed,...safe}=i
       return safe
@@ -236,8 +258,15 @@ export function view(s,who) {
     if(s.answers[who]) answers[who]=s.answers[who]
     if(s.answers.jia && s.answers.bing) Object.assign(answers,s.answers)
   }
-  const feedback=s.reviews.filter(r=>r.notify && items.some(i=>i.id===r.item&&i.owner===who)).
-    map(({owner,item,result,reason,at})=>({owner,item,result,reason,at}))
+  // Tie a shared review to the original request only for that exact purpose.
+  // Never send the private need ID as part of feedback.
+  const provided=new Map(s.items.filter(i=>i.owner===who).map(i=>[i.id,i]))
+  const feedback=s.reviews.filter(r=>r.notify&&provided.has(r.item)).map(({owner,item,result,reason,at,id})=>{
+    const delivery=provided.get(item)
+    const entry={owner,item,result,reason,at}
+    if(delivery.replyId&&delivery.forNeed===id)entry.requestId=delivery.replyId
+    return entry
+  })
   return {demo:s.demo,me:who,members:s.members,project:s.project,items,tasks,answers,feedback,
     progress:sharedProgress(s,who,tasks),
     ...issues(s,who,items,tasks)}
@@ -295,7 +324,7 @@ export function apply(state,who,action) {
     }
     case 'decline':{
       check(s.custom&&item?.request&&item.to===who&&!item.declined&&ids.includes(item.owner),'只能回应发给自己的有效请求')
-      check(deliveryInfo(s,item).delivery==='open','已交付或过期的请求无法拒绝')
+      check(v.items.find(i=>i.id===item.id)?.delivery==='open','已交付或过期的请求无法拒绝')
       item.declined={reason:text(action.reason??'',150,true)}
       break
     }
@@ -305,7 +334,7 @@ export function apply(state,who,action) {
       break
     case 'need':
       s.needs.push({id:randomUUID(),owner:who,title:text(action.title),query:text(action.query),
-        kind:oneOf(action.kind,formats),version:p.version,watch:action.watch===true})
+        kind:oneOf(action.kind,formats),version:p.version,watch:action.watch===true,reuseReplies:action.reuseReplies===true})
       break
     case 'cancel':
       check(s.needs.some(n=>n.id===action.id && n.owner===who),'只能取消自己的需求')
@@ -327,15 +356,18 @@ export function apply(state,who,action) {
         const task=v.tasks.find(n=>n.id===action.requestId)
         check(task&&ids.includes(meta.to)&&meta.kind==='text'&&!action.attachment&&!action.replyId,'请选择接收人和有效需求')
         check(meta.version===p.version&&meta.build===p.build,'请核对需求的版本和程序包')
-        const pending=v.items.some(i=>i.owner===who&&i.request?.task===task.id&&i.to===meta.to&&['open','more'].includes(i.delivery))
-        check(!pending,'已经发给这位队友，等待对方回复即可')
+        const pending=v.items.some(i=>i.owner===who&&i.request?.task===task.id&&i.request.open)
+        check(!pending,'这项需求已经发给队友，如需改派请先撤回原请求')
         meta.request={task:task.id,kind:task.kind}
       }
       if(action.replyId){
         // Resolve the link server-side. The recipient never needs the original task ID.
-        const request=s.items.find(i=>i.id===action.replyId&&i.to===who&&i.request&&!i.declined)
-        check(request&&meta.to===request.owner&&meta.kind===request.request.kind,'请按请求类型回复给原请求人')
-        check(request.version===meta.version&&request.build===meta.build&&meta.version===p.version&&meta.build===p.build,'交付版本需要与当前请求一致')
+        const received=v.items.find(i=>i.id===action.replyId&&i.to===who&&i.request)
+        if(received&&(received.version!==p.version||received.build!==p.build))throw Error('交付版本或程序包已变更，原请求已失效')
+        check(received?.request.open,'请求已失效，请联系发起人')
+        const request=s.items.find(i=>i.id===action.replyId)
+        check(meta.to===request.owner&&meta.kind===request.request.kind,'请按请求类型回复给原请求人')
+        check(meta.version===p.version&&meta.build===p.build,'交付版本需要与当前请求一致')
         meta.forNeed=request.request.task
         meta.replyId=request.id
       }

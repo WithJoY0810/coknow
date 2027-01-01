@@ -25,7 +25,7 @@ function request(){
 test('私人讲稿提取的原句、内部编号与关键词都不出现在队友收到的请求、回复和派生结果中',()=>{
   let {s,id,send}=request()
   const received=view(s,'a')
-  assert.deepEqual(received.items[0].request,{kind:'text'})
+  assert.deepEqual(received.items[0].request,{kind:'text',open:true})
   assert.doesNotMatch(JSON.stringify(received),/内部讲稿|预算/)
   assert.throws(()=>apply(s,'jia',send),/已经发给/)
   s=apply(s,'a',add('jia','三百元',{replyId:id}))
@@ -33,8 +33,8 @@ test('私人讲稿提取的原句、内部编号与关键词都不出现在队�
   assert.equal(view(s,'a').items[1].forNeed,undefined)
   assert.doesNotMatch(JSON.stringify(view(s,'a')),/内部讲稿|预算/)
   assert.deepEqual(view(s,'b').items,[])
-  assert.throws(()=>apply(s,'b',add('jia','越权交付',{replyId:id})),/请求类型/)
-  assert.throws(()=>apply(s,'a',add('b','发错人',{replyId:id})),/请求类型/)
+  assert.throws(()=>apply(s,'b',add('jia','越权交付',{replyId:id})),/失效/)
+  assert.throws(()=>apply(s,'a',add('b','发错人',{replyId:id})),/原请求人/)
 })
 
 test('发出的请求本身不充当文字材料，拒绝只对双方可见，改派后可交付',()=>{
@@ -47,7 +47,7 @@ test('发出的请求本身不充当文字材料，拒绝只对双方可见，�
   s=apply(s,'a',{type:'decline',id,reason:'这周出差'})
   assert.equal(view(s,'jia').items[0].declined.reason,'这周出差')
   assert.doesNotMatch(JSON.stringify(view(s,'b')),/出差|报价/)
-  assert.throws(()=>apply(s,'a',add('jia','过期回复',{replyId:id})),/请求类型/)
+  assert.throws(()=>apply(s,'a',add('jia','过期回复',{replyId:id})),/失效/)
   s=apply(s,'jia',add('b','请提供报价',{requestId}))
   s=apply(s,'b',add('jia','三百元',{replyId:s.items.at(-1).id}))
   assert.equal(view(s,'jia').tasks[0].candidate.owner,'b')
@@ -85,11 +85,15 @@ test('同一份材料用在两项需求时，补交要求仍指向对应的用�
   const item=s.items.at(-1).id
   const review={type:'review',id:task.id,item,result:'rejected',notify:true}
   s=apply(s,'jia',{...review,reason:'请补充单价'})
-  s=apply(s,'jia',{type:'need',title:'竞赛报销',kind:'text',query:'报价单'})
-  s=apply(s,'jia',{...review,id:s.needs[0].id,reason:'请补充开票信息'})
+  s=apply(s,'jia',{type:'need',title:'相同关键词',kind:'text',query:'报价单'})
+  assert.equal(view(s,'jia').tasks.find(t=>t.id===s.needs[0].id).status,'waiting')
+  s=apply(s,'jia',{type:'need',title:'竞赛报销',kind:'text',query:'报价单',reuseReplies:true})
+  assert.equal(view(s,'jia').tasks.find(t=>t.id===s.needs[1].id).candidate.id,item)
+  s=apply(s,'jia',{...review,id:s.needs[1].id,reason:'请补充开票信息'})
   const visible=view(s,'a')
   assert.equal(visible.feedback.length,2)
   assert.equal(visible.items[0].supplement,'请补充单价')
+  assert.deepEqual(visible.feedback.filter(r=>r.requestId===id).map(r=>r.reason),['请补充单价'])
   assert.doesNotMatch(JSON.stringify(visible),/内部讲稿|竞赛报销/)
 })
 

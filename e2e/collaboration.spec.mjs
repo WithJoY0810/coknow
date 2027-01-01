@@ -62,7 +62,7 @@ test('请求、定向交付、明确反馈、补交、验收和撤销均由对�
     await refresh(peer)
     await expect(peer.locator('.focus.inbox')).toContainText('请补充完成数')
     await expect(peer.locator('body')).not.toContainText('自己的验收草稿')
-    await deliver(peer,'补交资料','补充版本','30 人参与，27 人完成')
+    await deliver(peer,'补交材料','补充版本','30 人参与，27 人完成')
     await refresh(page)
     await click(page,'查看匹配材料')
     await expect(page.getByRole('dialog')).toContainText('27 人完成')
@@ -71,6 +71,18 @@ test('请求、定向交付、明确反馈、补交、验收和撤销均由对�
     await click(page,'查看确认')
     await click(page,'撤销本次判断')
     await expect(page.locator('.task .status')).toHaveText('待确认')
+    await click(page,'新增需求')
+    await field(page,'拿来做什么').fill('海报')
+    await field(page,'所需类型').selectOption('text')
+    await field(page,'匹配关键词').fill('补充版本')
+    const reuse=field(page,'匹配其他需求收到的定向资料')
+    await expect(reuse).not.toBeChecked()
+    await reuse.check()
+    await click(page,'添加需求')
+    const poster=page.locator('.task').filter({hasText:'海报'})
+    await expect(poster.locator('.status')).toHaveText('待确认')
+    await click(poster,'核对文字资料')
+    await expect(page.getByRole('dialog')).toContainText('27 人完成')
   }finally{await peer.close()}
 })
 
@@ -207,7 +219,9 @@ test('第三位成员只看到公开标题和状态，接收方验收后更新�
     await refresh(observer)
     await expect(progress).toContainText('等材料')
     await refresh(page)
-    await expect(page.locator('.task .status')).toHaveText('缺材料')
+    await expect(page.locator('.task .status')).toHaveText('已请求')
+    await expect(button(page,'核对文字资料')).toHaveCount(0)
+    await expect(progress).toContainText('等材料')
   }finally{await peer.close();await observer.close()}
 })
 

@@ -214,8 +214,8 @@ async function reconcile(){
       throw Error('原稿或共享范围已变化。请复制你的草稿，关闭后核对最新原稿。')
     }
   }
-  if(form.elements.replyId&&!data.items.some(i=>i.id===form.elements.replyId.value)){
-    throw Error('原请求已撤回，不能继续交付。请先保留你的草稿。')
+  if(form.elements.replyId&&!data.items.some(i=>i.id===form.elements.replyId.value&&i.request?.open)){
+    throw Error('原请求已撤回或失效，不能继续交付。请先保留你的草稿。')
   }
   replaceSnapshot(data)
   if(form.elements.to&&!form.elements.replyId){
@@ -362,7 +362,6 @@ function progressEditor(n){
   modal.querySelector('[name=title]').maxLength=80
 }
 const awaitingReply=i=>i.delivery==='open'||i.delivery==='more'
-const incoming=()=>s.items.filter(i=>i.to===s.me&&awaitingReply(i))
 const sentFor=n=>s.items.filter(i=>i.owner===s.me&&i.request?.task===n.id&&i.delivery!=='closed')
 function deliveryInfo(i){
   if(!i.request)return ''
@@ -371,18 +370,67 @@ function deliveryInfo(i){
 }
 function replyActions(i,primary=false){
   if(i.to!==s.me||!awaitingReply(i))return ''
-  const buttons=btn(i.delivery==='more'?'补交资料':'回复并交付','reply',primary?'primary':'outline','',i.id)
+  const buttons=btn(i.delivery==='more'?'补交材料':'回复并交付','reply',primary?'primary':'outline','',i.id)
     +(i.delivery==='open'&&s.custom?btn('暂时无法提供','decline','plain','',i.id):'')
   return primary?buttons:`<div class="actions">${buttons}</div>`
 }
 function requestedText(i){
   return i.supplement?'补充要求 · '+esc(i.supplement):esc(i.content)
 }
-function requests(featured){
-  const rows=incoming().filter(i=>i!==featured)
-  return rows.length?`<section class="panel inbox"><h2>队友需要的资料</h2>${rows.map(i=>`<div class="sent">
-    <small>${user(i.owner)} · ${kinds[i.request.kind]} · ${ver(i)}</small><p>${requestedText(i)}</p>
-    ${replyActions(i)}</div>`).join('')}</section>`:''
+function outgoing(n){
+  return s.items.find(i=>i.owner===s.me&&i.request?.open&&i.request.task===n.id)
+}
+function assigned(){
+  const replies=new Map(s.items.filter(i=>i.replyId).map(i=>[i.replyId,i]))
+  const shared=new Map(s.feedback.filter(r=>r.requestId).map(r=>[r.item,r]))
+  return s.items.filter(i=>i.to===s.me&&i.request?.open).map(req=>{
+    const reply=replies.get(req.id), feedback=shared.get(reply?.id)
+    const action=awaitingReply(req)
+    return {req,reply,feedback,action}
+  }).reverse().sort((a,b)=>Number(b.action)-Number(a.action))
+}
+function requests(rows){
+  if(!rows.length)return ''
+  const count=rows.filter(row=>row.action).length
+  return `<section class="panel inbox" aria-label="我负责的交付">
+    <div class="spread"><h2>我负责的交付 <small>${count?'待处理 '+count+' 项':'暂无待办'}</small></h2>
+      <span class="private-mark">${I('lock',14)} 仅双方可见</span></div>
+    ${rows.map(({req,reply,feedback,action})=>`<article class="delivery">
+      <div class="line">${avatar(req.owner)}<div class="grow"><strong>${esc(req.purpose||req.title)}</strong>
+        <small>${user(req.owner)} 需要${kinds[req.request.kind]} · ${ver(req)}</small></div>
+        <span class="status ${feedback?.result||(!reply?'waiting':'')}">${feedback?status[feedback.result]:reply?'已交付':'待交付'}</span></div>
+      ${action?`<p>${esc(req.content)}</p>`:''}
+      ${reply?fileRow(reply):''}
+      ${feedback?.reason?`<blockquote>${esc(feedback.reason)}</blockquote>`:''}
+      <div class="delivery-tools">${btn('查看进度','progress','plain','clock',req.id)}${replyActions(req)}</div>
+    </article>`).join('')}
+  </section>`
+}
+function progress(req){
+  const mine=req.owner===s.me
+  const task=mine?s.tasks.find(n=>n.id===req.request.task):null
+  const reply=s.items.findLast(i=>i.replyId===req.id)
+  const result=mine?task?.previous:s.feedback.findLast(r=>r.requestId===req.id&&r.item===reply?.id)
+  const review=reply&&result?.item===reply.id?result:null
+  const person=mine?req.to:req.owner
+  const stamp=at=>new Date(at).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})
+  const step=(done,title,detail,time)=>`<li class="${done?'complete':''}"><div><strong>${title}</strong>
+    ${time?`<small>${stamp(time)}</small>`:''}</div><p>${detail}</p></li>`
+  const canReview=task&&reply&&task.candidate?.id===reply.id
+  const last=review?status[mine&&task.status==='recheck'?'recheck':review.result]:mine?'等你验收':'暂无共享反馈'
+  popup('交接进度',`<div class="line">${avatar(person)}<div class="grow"><strong>${esc(req.purpose||req.title)}</strong>
+    <small>${mine?'发给':'来自'} ${user(person)} · ${kinds[req.request.kind]} · ${ver(req)}</small></div></div>
+    <ol class="handoff-trail">
+      ${step(true,'请求已发出',esc(req.content),req.created)}
+      ${step(!!reply,reply?'材料已交付':'等待交付',reply?esc(reply.title):mine?'等待 '+user(person)+' 回复':'请按请求提交资料',reply?.created)}
+      ${step(!!review,reply?last:'验收反馈',review?esc(review.reason||'未填写备注')+(mine?(review.notify?' · 已分享给队友':' · 仅自己可见'):''):
+        mine?'判断和备注默认仅自己可见。':'对方主动分享后，判断和备注会显示在这里。',review?.at)}
+    </ol>
+    <footer>${mine?btn('撤回请求','remove','plain','',req.id):''}
+      ${reply?btn('查看原件','file','outline','file',reply.id):''}
+      ${canReview?btn('查看验收','review','primary','',s.tasks.indexOf(task)):''}
+      ${!mine&&req.request.open&&review?.result!=='accepted'?btn(reply?'补交材料':'回复并交付','reply','primary','',req.id):''}
+    </footer>`)
 }
 function handoffSource(n){
   if(n.candidate)return avatar(n.candidate.owner)+user(n.candidate.owner)+' · '+ver(n.candidate)
@@ -444,10 +492,10 @@ function paint(){
 function title(sub,side=''){
   return `<div class="spread intro"><div><h1>${links[page]}</h1><p>${esc(sub)}</p></div>${side}</div>`
 }
-function recommendation(){
+function recommendation(incoming){
   const pending=s.tasks.filter(n=>n.status!=='accepted')
   if(s.custom){
-    const req=incoming()[0]
+    const req=incoming.find(row=>row.action)?.req
     if(req&&!s.conflicts.length&&!s.discussion)return [user(req.owner)+(req.delivery==='more'?' 希望你补充':' 需要你提供')+kinds[req.request.kind],
       requestedText(req),replyActions(req,true),req]
     if(!s.items.length&&!pending.length)return ['从你手上的工作开始',
@@ -472,6 +520,8 @@ function recommendation(){
     btn('查看两种说法','why','primary','info')]
   if(i>=0){
     const n=s.tasks[i]
+    if(n.status==='recheck'&&n.previous?.item!==n.candidate.id)
+      return ['队友交付了新材料','请重新验收「'+esc(n.candidate.title)+'」。',btn('重新核对','review','primary','',i)]
     if(n.status==='recheck')return ['交付条件有更新','请重新核对「'+esc(n.title)+'」使用的材料。',btn('重新核对','review','primary','',i)]
     return [n.status==='received'?'你收到了材料，还需要验看':'有一份'+kinds[n.kind]+'等你确认',
       user(n.candidate.owner)+' 的「'+esc(n.candidate.title)+'」匹配了「'+esc(n.title)+'」。请确认内容够不够用。',
@@ -480,8 +530,10 @@ function recommendation(){
   if(pending.length){
     const n=pending.find(t=>!sentFor(t).some(awaitingReply))||pending[0]
     const sent=sentFor(n),open=sent.find(awaitingReply),last=sent.at(-1)
-    if(open)return [open.delivery==='more'?'等队友补交材料':'请求已发给 '+user(open.to),
-      '「'+esc(n.title)+'」等待回复，材料送达后会在这里显示。',btn('查看已发请求','file','primary','',open.id)]
+    if(open)return ['等待 '+user(open.to)+(open.delivery==='more'?' 补交材料':' 交付'),
+      '「'+esc(n.title)+'」等待回复，材料送达后会在这里显示。',btn('查看交接进度','progress','primary','',open.id)]
+    if(n.status==='rejected'&&outgoing(n)?.id===n.candidate?.replyId&&n.candidate?.replyId)
+      return ['补充意见仅自己可见','如需队友补交，请勾选分享，再选择「需要补充」。',btn('查看验收','review','primary','',s.tasks.indexOf(n))]
     if(last?.declined)return [user(last.to)+' 暂时无法提供材料',esc(last.declined.reason||'可以联系其他队友，或自己补充资料。'),
       btn('调整请求','detail','primary','',s.tasks.indexOf(n))]
     if(n.status==='rejected')return ['还有材料需要补充','「'+esc(n.title)+'」暂时不够用。可再发一条请求，也可以自己补充。',
@@ -490,6 +542,9 @@ function recommendation(){
       '「'+esc(n.title)+'」还缺'+esc(n.query)+kinds[n.kind]+'。可以把具体要求发给队友。',
       btn('预览材料请求','detail','primary','',s.tasks.indexOf(n))]
   }
+  const sent=incoming[0]
+  if(!s.tasks.length&&sent)return [sent.feedback?.result==='accepted'?'队友已确认材料':'材料已交付给 '+user(sent.req.owner),
+    sent.feedback?'查看对方分享的判断和备注。':'队友分享验收反馈后，会显示在这里。',btn('查看交接进度','progress','primary','',sent.req.id)]
   if(s.tasks.length)return ['本次交接已完成','你已确认每一项材料都够用。交接记录可以随时回看。',btn('回看交接记录','history','primary','clock')]
   return [s.items.length?'需要哪些交接材料？':'从第一份讲解稿开始',
     s.items.length?'告诉我材料的用途和关键词，我会在当前版本里找合适的资料。':'导入讲解稿，或写下「答辩 PPT 需要登录页面截图」。我会提取需求并匹配资料。',
@@ -506,14 +561,24 @@ function historyRows(){
   return evidence.map(([key,headline,summary,label,a,k])=>`<button class="step ${key}" data-act="${a}" data-key="${k}" title="${label}"><i>${I(key,16)}</i><span><strong>${headline}</strong><small>${summary}</small></span>${I('right',15)}</button>`).join('')
 }
 function historyList(){
-  return s.tasks.map((n,i)=>`<div class="task"><div class="line">${tag(n.kind)}<div class="grow"><strong>${esc(n.title)}</strong><small>${esc(n.sourceLine||n.query)}</small></div><span class="status ${n.status}">${status[n.status]}</span></div><div class="taskfoot"><span>${n.previous?esc(n.previous.reason||'已记录判断'):'等待你的确认'}</span>${btn('查看详情',n.candidate?'review':'detail','outline','',i)}</div></div>`).join('')||'<p>暂无需求。可以在交接台新增。</p>'
+  return s.tasks.map((n,i)=>`<div class="task"><div class="line">${tag(n.kind)}<div class="grow"><strong>${esc(n.title)}</strong><small>${esc(n.sourceLine||n.query)}</small></div><span class="status ${n.status}">${status[n.status]}</span></div><div class="taskfoot"><span>${n.previous&&n.previous.item===n.candidate?.id?esc(n.previous.reason||'已记录判断'):'等待你的确认'}</span>${btn('查看详情',n.candidate?'review':'detail','outline','',i)}</div></div>`).join('')||'<p>暂无需求。可以在交接台新增。</p>'
+}
+function taskActions(n,i){
+  const sent=outgoing(n)
+  const source=handoffSource(n)
+  const detail=sent?btn('查看进度','progress',n.candidate?'plain':'outline','',sent.id):''
+  const review=n.candidate?btn(n.status==='accepted'?'查看确认':'核对'+kinds[n.kind],'review','outline','',i):''
+  return `<div class="taskfoot"><span>${source}</span><div class="task-actions">${detail}${review}${!detail&&!review?btn('查看需求','detail','outline','',i):''}</div></div>`
 }
 function dashboard(){
   const p=s.project, pending=s.tasks.filter(n=>n.status!=='accepted')
   const waiting=pending.some(n=>n.kind==='video'&&!n.candidate)
   const question=!p.rule&&p.question&&(s.custom||['jia','bing'].includes(s.me))
   const attention=s.conflicts.length||s.discussion
-  const [head,sub,cta,featured]=recommendation()
+  const incoming=assigned()
+  const shown=new Set(incoming.map(row=>row.feedback))
+  const feedback=s.feedback.filter(r=>!shown.has(r))
+  const [head,sub,cta,featured]=recommendation(incoming)
   const done=s.tasks.length-pending.length
   const first=s.custom&&!s.items.length&&!s.tasks.length
   const shots=s.demo&&!s.custom&&waiting&&s.me==='ding'
@@ -522,33 +587,34 @@ function dashboard(){
     <span class="build">${ver(p)} <i></i> ${s.demo?'示例项目':s.custom?activeMembers().length+' 人协作':'小组项目'}</span></div>
   <section class="focus ${attention?'attention':featured?'inbox':''}" aria-label="当前建议">
     <div class="lead">
-      <div class="eyeline">${featured?I('link',16)+' 定向请求 · '+ver(featured)+btn('查看原请求','file','plain','',featured.id):
+      <div class="eyeline">${featured?I('link',16)+' 定向请求 · '+esc(featured.purpose||featured.title)+' · '+ver(featured)+btn('查看原请求','file','plain','',featured.id):
         attention?I('alert',16)+' 规则检测 · 需要你核对':I('flag',16)+' 下一步'}</div>
       <h2>${head}</h2><p>${sub}</p>
       <div class="actions">${cta}${first||featured?'':btn('查看依据','why','explain','info')}</div>
     </div>
     <img class="handoff-art" src="/art.svg" alt="">
   </section>
-  <div class="grid board"><div class="stack">${requests(featured)}
+  <div class="grid board"><div class="stack">${requests(incoming.filter(row=>row.req!==featured))}
     ${first?`<section class="first-guide"><h2>材料会怎样交到你手里？</h2>
       <ol>
         <li><strong>你留下用途</strong><p>在讲解稿里写“答辩 PPT 需要登录截图”，或新增一条需求。</p></li>
         <li><strong>同知自动匹配</strong><p>按资料类型、关键词和版本筛选。队友以后发来的资料也会匹配。</p></li>
         <li><strong>你验看后确认</strong><p>先看原件，再决定这份资料是否够用。需要补充时，可以只联系相关队友。</p></li>
-      </ol></section>`:`<section class="panel handoffs">
+      </ol></section>`:incoming.length&&!s.tasks.length?
+      `<section class="panel spread"><h2>我的需求</h2>${btn('新增需求','need','outline','plus')}</section>`:
+      `<section class="panel handoffs">
       <div class="spread"><h2>我的交接 <small>${done} / ${s.tasks.length} 已确认</small></h2>${btn('新增需求','need','plain','plus')}</div>
       <div class="seg">${[['all','全部'],['open','待处理'],['done','已确认']].map(([k,l])=>`<button data-act="filter" data-key="${k}" aria-pressed="${filter===k}">${l}</button>`).join('')}</div>
       ${s.tasks.map((n,i)=>filter==='all'||(filter==='done')===(n.status==='accepted')?`<div class="task">
-        <div class="line">${tag(n.kind)}<div class="grow"><strong>${esc(n.title)}</strong><small>${kinds[n.kind]} · ${esc(n.query)}</small></div><span class="status ${n.status}">${status[n.status]}</span></div>
-        <div class="taskfoot"><span>${handoffSource(n)}</span>
-        ${n.candidate?btn(n.status==='accepted'?'查看确认':'核对'+kinds[n.kind],'review','outline','',i):btn('查看需求','detail','outline','',i)}</div>
+        <div class="line">${tag(n.kind)}<div class="grow"><strong>${esc(n.title)}</strong><small>${esc(n.query)} · ${kinds[n.kind]}</small></div><span class="status ${n.status}">${n.status==='waiting'&&outgoing(n)?'已请求':status[n.status]}</span></div>
+        ${taskActions(n,i)}
         ${teamSpace()?`<div class="task-options">${btn(n.sharedAs?'管理共享':'共享进展','progress-edit','plain',n.sharedAs?'team':'lock',i)}
           ${n.sharedAs?`<small>公开标题 · ${esc(n.sharedAs)}</small>`:''}
           ${n.candidate&&n.status!=='accepted'?btn('管理需求','detail','plain','',i):''}</div>`:''}
         </div>`:'').join('')||'<p class="empty">'+(s.tasks.length?'这个分类暂时没有交接项':'导入讲解稿或新增一条需求，开始匹配材料。')+'</p>'}
       ${shots&&filter!=='done'?`<div class="demo-line"><span>示例操作</span>${btn('模拟录屏到达','sample','plain','play')}</div>`:''}
     </section>`}
-    ${s.feedback.length?`<section class="panel"><h2>队友的反馈</h2>${s.feedback.slice(-3).reverse().map(r=>`<div class="sent"><small>${user(r.owner)} · ${esc(s.items.find(i=>i.id===r.item).title)} · ${status[r.result]}</small><p>${esc(r.reason)}</p></div>`).join('')}</section>`:''}
+    ${feedback.length?`<section class="panel"><h2>队友的反馈</h2>${feedback.slice(-3).reverse().map(r=>`<div class="sent"><small>${user(r.owner)} · ${esc(s.items.find(i=>i.id===r.item).title)} · ${status[r.result]}</small><p>${esc(r.reason)}</p></div>`).join('')}</section>`:''}
     ${s.opportunity?`<section class="panel"><h2>提前准备录屏</h2><p>${user(s.opportunity.owner)} 计划测试审批流程，可以请对方顺手录下全过程。</p>${btn('查看计划','file','plain','',s.opportunity.id)}</section>`:''}
     ${question?questionBox():''}
     ${s.demo&&!s.custom?'<section class="panel"><h2>最后一个名额给谁？</h2><p>甲先提交，管理员却先审核乙。换一种占位规则，结果会改变吗？</p>'+btn('试一试两种规则','example','outline')+'</section>':''}
@@ -722,19 +788,19 @@ function addPopup(reply=null,task=null,recipient=null){
 function taskPopup(n){
   const sent=sentFor(n)
   const targets=recipients()
-  for(const i of sent.filter(awaitingReply))delete targets[i.to]
-  const canSend=Object.keys(targets).length>0
+  const canSend=!outgoing(n)&&Object.keys(targets).length>0
   const edit=n.origin?btn('修改讲解稿','script','plain','',n.origin):btn('取消这项需求','cancel-need','plain','',n.id)
   const supply=btn('补充材料','supply','outline','plus',s.tasks.indexOf(n))
   const choices=teamSpace()?{'':'选择一位队友',...targets}:targets
   const initial=teamSpace()?'':s.me==='yi'?'bing':'yi'
   popup(n.title,`<section class="quote">${esc(n.sourceLine||n.query)}<small>${ver(n)} · ${n.origin?'从你的讲解稿提取':'你添加的需求'}</small></section>
     ${taskEvidence(n)}
-    ${sent.map(i=>`<div class="spread"><div>${user(i.to)}${deliveryInfo(i)}</div>${btn('查看请求','file','plain','',i.id)}</div>`).join('')}
+    ${sent.map(i=>`<div class="spread"><div>${user(i.to)}${deliveryInfo(i)}</div>${i.request.open?btn('查看进度','progress','plain','',i.id):btn('查看请求','file','plain','',i.id)}</div>`).join('')}
     ${canSend?`${select('接收人','to',choices,initial)}
       ${area('将发出的内容','content','请补充'+n.query+kinds[n.kind]+'。')}
-      <small>仅向所选队友发送上方文字、你的名字、所需类型和版本。不会附带原稿或私人备注。</small>
-      <input name="requestId" type="hidden" value="${esc(n.id)}"><input name="purpose" type="hidden" value="补充${kinds[n.kind]}">
+      ${field('对方看到的用途','purpose','补充'+kinds[n.kind])}
+      <small>接收人会看到用途、请求内容、你的名字、所需类型和版本。发送前请检查文字，避免带入私人信息。</small>
+      <input name="requestId" type="hidden" value="${esc(n.id)}">
       ${foot('确认发送',edit+supply)}`:`<footer>${edit}${supply}${!hasPeers()&&teamSpace()?btn('邀请成员','invite','primary'):''}</footer>`}`,canSend?'request':'')
 }
 async function previewFile(i){
@@ -764,13 +830,14 @@ async function filePopup(i,n){
   if(n) {
     const previous=n.previous?.item===i.id?n.previous:null
     popup('核对'+kinds[n.kind],`<p>${esc(n.title)} · 关键词「${esc(n.query)}」</p><h3>${esc(i.title)}</h3>${display(i)}${taskEvidence(n)}
-      ${n.status==='recheck'?'<p class="warning">之前确认过此材料，相关规则已变。请重新核对用途。</p>':''}
+      ${n.status==='recheck'?`<p class="warning">${previous?'相关规则已变，请重新核对用途。':'队友交付了新材料，请重新验收。'}</p>`:''}
       ${previous?`<div class="last-review"><div class="grow"><strong>上次判断 · ${status[previous.result]}</strong>
         <small>${esc(previous.reason)} ${previous.notify?'已发给分享人。撤销不能收回已读内容。':'仅自己可见'}</small></div>
         ${btn('撤销本次判断','undo-review','plain','undo',s.tasks.indexOf(n))}</div>`:''}
       <small>请实际验看后再确认。此选择只对这个用途有效。</small>
       ${field('核对备注','reason','','例如，还缺审核通过的画面',true)}
       ${i.owner!==s.me?`<label class="inline"><input type="checkbox" name="notify">将本次判断和备注发给分享人（${user(i.owner)}）</label>`:''}
+      ${i.replyId&&i.forNeed===n.id&&outgoing(n)?.id===i.replyId?'<small>勾选并选择「需要补充」，队友的交接台才会出现补交提醒。</small>':''}
       <footer>${btn('需要补充','decision','plain','','rejected')}${n.status==='accepted'?'':btn('仅标为收到','decision','outline','','received')}${btn('确认够用','decision','primary','check','accepted')}</footer>`)
     modal.querySelector('form').dataset.target=n.id
     modal.querySelector('[name=reason]').maxLength=200
@@ -1005,6 +1072,7 @@ async function action(key,k){
         ${foot('确认回复')}`,'decline')
       modal.querySelector('[name=reason]').maxLength=150
       break
+    case 'progress':progress(i);break
     case 'reply':addPopup(i);break
     case 'supply':addPopup(null,s.tasks[k]);modal.querySelector('form').dataset.supply=k;break
     case 'visibility':visibility(i);break
@@ -1052,6 +1120,7 @@ async function action(key,k){
       ${field('拿来做什么','title','','例如，实验报告第三节')}
       ${select('所需类型','kind',{image:'截图',video:'录屏',text:'文字资料'},'image')}
       ${field('匹配关键词','query','','例如，性能测试')}
+      ${s.items.some(item=>item.replyId&&item.to===s.me)?'<label class="inline"><input type="checkbox" name="reuseReplies">匹配其他需求收到的定向资料</label>':''}
       <label class="inline"><input type="checkbox" name="watch">规则变化时提醒我复查</label>${foot('添加需求')}`,'need');break
     case 'script':reviewScript(i);break
     case 'resolve':{
@@ -1097,6 +1166,10 @@ async function action(key,k){
       break
     }
     case 'remove':
+      if(i.request){
+        popup('撤回请求',`<input type="hidden" name="id" value="${esc(i.id)}"><p>撤回发给 ${user(i.to)} 的请求后，对方将无法继续回复。你的需求和已经交付的资料会保留。</p>${foot('确认撤回')}`,'remove')
+        break
+      }
       popup('撤回分享',`<input type="hidden" name="id" value="${i.id}"><p>撤回「${esc(i.title)}」后，相关成员无法再从项目读取它。已下载或转存的副本无法收回。</p>${foot('确认撤回')}`,'remove');break
     case 'reset':popup('重置演示',`<p>样例和添加的演示资料将恢复到初始状态。小组试用项目不受影响。</p>${foot('确认重置')}`,'reset');break
   }
@@ -1132,7 +1205,7 @@ async function send(form){
     }
     case 'login':sessionStorage.access=values.code.trim();page='home';await load(true);return
     case 'project':await change({type,changes:{...values,split:!!values.split}},'已更新项目条件');return
-    case 'need':filter='all';await change({type,...values,watch:!!values.watch},'已添加');return
+    case 'need':filter='all';await change({type,...values,watch:!!values.watch,reuseReplies:!!values.reuseReplies},'已添加');return
     case 'preview':popup('共享预览',`<p>以下内容将作为一条建议，定向发送给 ${user(values.to)}。</p>
       <small>接收人 · ${user(values.to)} · ${ver(s.project)}</small>
       <strong>用途 · ${esc(values.purpose)}</strong><div class="quote">${esc(values.content)}</div>
@@ -1167,7 +1240,11 @@ async function send(form){
       if(shareInput?.mime.startsWith('image/')&&values.kind==='video'||shareInput?.mime.startsWith('video/')&&values.kind==='image')throw Error('请核对资料类型与文件是否一致')
       if(s.custom&&['image','video'].includes(values.kind)&&!shareInput?.mime?.startsWith(values.kind+'/'))throw Error('请为截图或录屏选择对应文件。文字说明可以保存为文字资料。')
       filter='all'
-      await change({type,item:values,file:shareInput,replyId:values.replyId},values.kind==='script'?'已核对讲解稿，请查看结果':values.to==='private'?'已保存，仅自己可见':'资料已分享',values.kind==='script'?'home':'folder');return
+      if(values.replyId){
+        await change({type,item:values,file:shareInput,replyId:values.replyId},'已交付，可在交接台查看进度','home')
+        return
+      }
+      await change({type,item:values,file:shareInput},values.kind==='script'?'已核对讲解稿，请查看结果':values.to==='private'?'已保存，仅自己可见':'资料已分享',values.kind==='script'?'home':'folder');return
     case 'watch':
       watcher=pendingDir;pendingDir=null;close();paint();await syncFolder();return
     case 'reset':

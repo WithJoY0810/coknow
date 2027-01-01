@@ -219,6 +219,30 @@ kbd {font:11px "Segoe UI",sans-serif;padding:1px 5px;background:#fff;border:1px 
 .seg button {color:var(--muted);border-radius:0;border:0;border-bottom:2px solid transparent;padding:9px 2px;min-height:39px;margin-bottom:-1px;font-size:13px}
 .seg button:hover {color:var(--deep);background:none}
 .seg button[aria-pressed="true"] {color:var(--green);border-color:var(--green);font-weight:650}
+/* A single request and its latest delivery share one progress trail. */
+.inbox .spread,.taskfoot,.task-actions,.delivery-tools,.handoff-trail li>div {flex-wrap:wrap}
+.private-mark,.delivery-tools,.task-actions,.handoff-trail li>div {display:flex;align-items:center;gap:6px}
+.private-mark {color:var(--muted);font-size:12px}
+.delivery {margin-top:12px;padding:15px 16px;border:1px solid var(--line);border-radius:var(--radius);background:var(--wash)}
+.delivery>p,.delivery blockquote {white-space:pre-wrap;font-size:14px;margin:10px 0}
+.delivery blockquote {border-left:3px solid var(--edge);padding-left:12px;color:var(--deep)}
+.delivery-tools {justify-content:flex-end;margin-top:8px}
+.delivery-tools button {font-size:13px;min-height:34px}
+.delivery-tools .outline {background:var(--paper)}
+.task-actions {margin-left:auto}
+.handoff-trail {list-style:none;padding:0;margin:4px 0 0 7px}
+.handoff-trail li {position:relative;padding:0 0 20px 25px}
+.handoff-trail li:last-child {padding-bottom:4px}
+.handoff-trail li:not(:last-child)::after {content:'';position:absolute;left:0;top:19px;bottom:-4px;border-left:1px solid var(--edge)}
+.handoff-trail li::before {content:'';position:absolute;left:-5px;top:7px;width:11px;height:11px;border:2px solid var(--edge);border-radius:50%;box-sizing:border-box}
+.handoff-trail li.complete::before {background:var(--green);border-color:var(--green);box-shadow:0 0 0 4px var(--mint)}
+.handoff-trail li>div {justify-content:space-between}
+.handoff-trail p {white-space:pre-wrap;margin-top:4px;color:var(--muted);font-size:14px}
+@media(max-width:530px){
+  .delivery {padding:13px}
+  .delivery-tools button {min-height:40px}
+  .taskfoot:has(.task-actions button+button) {margin-left:0}
+}
 .task {border-bottom:1px solid var(--line);padding:19px 0 16px}
 .line {gap:13px}
 .line .grow strong {font-size:15px}
