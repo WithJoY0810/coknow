@@ -1,4 +1,23 @@
-# 同知 CoKnow · 团队工作空间
+# 同知 CoKnow · 大学生软件项目组的主动式 AI 协作助手
+
+学生分头做开发、测试和答辩，可能都说“报名成功”，却在不同时间扣名额。同知从获准共享的材料里找出会影响下一步的差异，让队友先核对一个具体例子，再由接手人按用途确认能否继续。首版选择**方向 B，主动发现协作问题**。
+
+团队成员可先看[项目定位、首版功能与验证](docs/product.md)，了解哪些功能已能演示、哪些仍待开发。
+
+**v0.6.4 网页原型**默认靠规则比对当前版本的明确文字。自选模型仅用于按次授权的摘录提炼。计划书用名 SyncMind，仓库原型用名 CoKnow。正式材料采用最终报名名称。
+
+| 想做的事 | 从哪里开始 |
+| --- | --- |
+| 了解方向和七项功能 | [产品说明](docs/product.md) · [定位稿 PDF，v0.6.3 快照](docs/product-v0.6.3.pdf) · [设计取舍](docs/design.md) |
+| 让组员独立调研或请 AI 讲解 | [独立调研简报](docs/briefs/research.md) · [给 AI 的讲解稿](docs/briefs/ai-guide.md) · [替代方案](docs/research/alternatives.md) |
+| 演示和试用 | [操作指南](docs/guide.md) · [答辩演示](docs/demo.md) · [真实交接记录表](docs/trial.md) |
+| 准备赛题一「AI 赋能学习生产力」 | [参赛交付清单](docs/competition.md) · [研发交接](docs/HANDOFF.md) · [版本变化](docs/CHANGELOG.md) |
+
+## 从两个判断体验同知
+
+- **最后一个名额给谁？** 登录后打开「先看示例」，在交接台点「试一试两种规则」。甲先提交，管理员却先尝试批准乙。比较两种规则下的结果，再看本次规则、讲解稿和同一程序包的测试序列。
+- **截图够不够用？** 在示例中修改旁白，确认截图够做 PPT。视频仍缺连续画面。模拟录屏到达，依次选择「仅标为收到」「确认够用」。这只结束该段素材交接，仍需人工验看成片。
+- **用自己的账号验证。** 两位成员分别分享“提交即占位”和“审核通过才占位”。负责人必须有权看到两份原文。未设占位规则和问题时，交接台可提示两种做法并提供固定例题。负责人检查后自行保存，程序不会自动向队友发题。详见[双账号步骤](docs/guide.md)。
 
 ## 第一次打开
 
@@ -14,7 +33,7 @@
 
 项目设置里可按行填写核对规则，例如「截止时间：周五」。将资料类型选成「讲解稿」，在正文里另起两行写「截止时间：周四」和「界面展示需要登录截图。」。保存后可以核对字段差异，也会得到一条登录截图需求。按 Ctrl K 或 ⌘ K 搜索资料。
 
-支持 TXT、Markdown、普通 DOCX 正文。图片、PDF、视频、PPTX、XLSX、CSV 和 ZIP 作为附件，单个文件上限 12 MB。项目文字及状态合计约 1.6 MB。规则匹配覆盖同名字段、明确的报名占位说法、需求句式和关键词。它不理解任意文档或视频内容，验收由接收方完成。「个人 AI」可在浏览器中选取候选句。若本机已运行 Ollama，可设置环境变量 COKNOW_MODEL 为已安装的模型名并运行 node server.mjs，单次授权后使用模型提炼。默认不向模型服务发送内容。
+支持 TXT、Markdown、普通 DOCX 正文。图片、PDF、视频、PPTX、XLSX、CSV 和 ZIP 作为附件，单个文件上限 12 MB。项目文字及状态合计约 1.6 MB。核对同版本、同程序包的讲解稿和文字资料，支持部分明确同名字段、报名占位说法、同包测试记录。个人 AI 建议不作为正式依据。它不理解任意文档或视频内容，验收由接收方完成。「个人 AI」可在浏览器中选取候选句。若本机已运行 Ollama，可设置环境变量 COKNOW_MODEL 为已安装的模型名并运行 node server.mjs，单次授权后使用模型提炼。默认不向模型服务发送内容。
 
 ## 两个账号和跨设备使用
 
@@ -26,4 +45,6 @@
 
 ## 测试与旧版
 
-运行 node --test test/*.test.mjs。旧版浏览器回归测试额外需要 npm ci、npx playwright install chromium 和 npm run test:ui。旧版演示与早期试用入口分别保留为 node server.mjs --demo 与 node server.mjs --team。docs 下的早期演示视频、截图和指南只供参考。
+使用 Node.js 24，在仓库根目录执行 `npm test`。浏览器测试另需 `npm ci` 和 Playwright 浏览器。已有 Edge 的 Windows 环境可在 PowerShell 执行 `$env:COKNOW_BROWSER='msedge'`，再运行 `npm run test:ui`。Chromium 环境先运行 `npx playwright install chromium`，再将 `COKNOW_BROWSER` 设为 `chromium`。详见[开发记录](docs/DEVELOPMENT.md)。
+
+旧版演示和固定角色试用入口分别为 `node server.mjs --demo` 和 `node server.mjs --team`。历史截图和录像供排练参考。

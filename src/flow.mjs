@@ -33,7 +33,7 @@ export function fresh(demo=false) {
 
 // Only affirmative, unambiguous phrases in the registration example carry a rule.
 export function position(value) {
-  if (!value || /[?？]|是否|如果|可能|假设|建议|拟定|不再|并非|不是|取消|改为|不能|不要|错误|原先|旧版/.test(value)) return null
+  if (!value || /[?？]|是否|如果|可能|假设|建议|暂定|拟定|不再|并非|不是|取消|改为|不能|不要|错误|原先|旧版|历史版本|上一版|下一版|待讨论/.test(value)) return null
   const submit=/提交(?:申请|报名)?(?:后)?(?:系统)?(?:即|立即|就|直接|便|成功即)(?:占用|占位|扣减|预留)/.test(value)
   const approval=/(?:审核通过|获批|审批通过)(?:后)?(?:才|才会|即|就|再)?(?:占位|占用|扣减|预留)/.test(value)
   return submit===approval?null:submit?'submit':'approval'
@@ -74,6 +74,19 @@ export function match(target,item) {
 function signature(project,need) {
   return JSON.stringify([project.version,project.build,need.watch ? project.rule : ''])
 }
+function registrationConditions(rule){
+  // Ignore only standalone presentation metadata. A line with a second
+  // condition or a reference to registration must still trigger a review.
+  return rule.split(/\r?\n/).filter(row=>
+    !/^\s*封面(?:颜色|底色|背景色)\s*[:：]\s*[^。；;，,：:\n]{1,24}。?\s*$/.test(row) ||
+    /提交|审核|名额|报名|占位|预留|获批|审批/.test(row)).join('\n').trim()
+}
+function sameConditions(stored,p,n){
+  if(stored===signature(p,n))return true
+  if(!stored||!n.origin||!n.watch||/封面/.test(n.query+n.title))return false
+  const [version,build,rule]=JSON.parse(stored)
+  return version===p.version && build===p.build && registrationConditions(rule)===registrationConditions(p.rule)
+}
 function tasksFor(s, who, items) {
   const p=s.project
   const manual=s.needs.filter(n=>n.owner===who && n.version===p.version)
@@ -90,7 +103,7 @@ function tasksFor(s, who, items) {
     if (previous) {
       if(previous.result==='accepted') {
         candidate=candidates.find(i=>i.id===previous.item)
-        status=previous.signature===signature(p,n)?'accepted':'recheck'
+        status=sameConditions(previous.signature,p,n)?'accepted':'recheck'
       } else if (previous.item===candidate?.id) status=previous.result
     }
     const evidence=candidate?matchReason(target,candidate):null
@@ -98,26 +111,53 @@ function tasksFor(s, who, items) {
   })
 }
 
+// A visible document is not automatically a reason to interrupt everyone.
+// Only its author, a direct recipient, or the responsible lead checks it.
+function reviewable(p,who,item){
+  return (item.kind==='text'||item.kind==='script') && !item.request &&
+    item.build===p.build && (item.owner===who||item.to===who||who==='jia')
+}
+function clauses(content){
+  return content.split(/[。\n；]/).map(line=>line.trim()).filter(Boolean)
+}
+function timingEvidence(docs){
+  const authors=new Map()
+  for(const item of docs){
+    for(const line of clauses(item.content)){
+      const timing=position(line)
+      if(!timing)continue
+      const old=authors.get(item.owner)
+      if(old && old.timing!==timing)authors.set(item.owner,{timing:null})
+      else authors.set(item.owner,{timing,line,id:item.id})
+    }
+  }
+  const evidence=[...authors.values()]
+  const submit=evidence.find(e=>e.timing==='submit')
+  const approval=evidence.find(e=>e.timing==='approval')
+  return submit&&approval?{submit,approval}:null
+}
 function issues(s,who,items,tasks) {
   const p=s.project
   const current=items.filter(i=>i.version===p.version)
   const conflicts=[]
-  const rule=position(p.rule)
-  const scripts=current.filter(i=>i.kind==='script' && i.owner===who)
-  const ruleLines=p.rule.split(/[。\n；]/).map(line=>line.trim())
-  const reference=rule&&ruleLines.find(line=>position(line)===rule)
+  const docs=current.filter(i=>reviewable(p,who,i))
+  const scripts=docs.filter(i=>i.kind==='script' && i.owner===who)
+  const ruleLines=clauses(p.rule).filter(line=>position(line))
+  const rule=ruleLines.length && ruleLines.every(line=>position(line)===position(ruleLines[0]))?position(ruleLines[0]):null
+  const reference=rule&&ruleLines[0]
+  const discussion=ruleLines.length===0 && !p.question ? timingEvidence(docs) : null
   let compared=0
-  for(const item of scripts){
+  for(const item of docs){
     for(const fact of comparableFacts(p.rule,item.content)){
       compared++
       if(fact.different)conflicts.push({kind:'fact',item,field:fact.field,line:fact.line,expected:fact.expected})
     }
   }
-  if(reference)for(const item of scripts){
-    const lines=item.content.split(/[。\n；]/).map(x=>x.trim()).filter(x=>position(x))
+  if(reference)for(const item of docs){
+    const lines=clauses(item.content).filter(x=>position(x))
     compared+=lines.length
     const line=lines.find(x=>rule!==position(x))
-    if(line)conflicts.push({kind:'script',item,line,reference})
+    if(line&&!conflicts.some(c=>c.item===item&&c.line===line))conflicts.push({kind:item.kind,item,line,reference})
   }
   const test=p.build && current.findLast(i=>i.kind==='test' && i.build===p.build &&
     (s.custom||i.owner==='bing'|| i.owner==='jia'))
@@ -134,10 +174,10 @@ function issues(s,who,items,tasks) {
     Date.now()-(i.updated||i.created)<86400000 && /(?:会|准备|计划)完整跑一遍审批/.test(i.content) &&
     !/不可|不允许|禁止|取消|不会/.test(i.content)):undefined
   const checks={
-    scriptIds:scripts.map(i=>i.id),compared,rule:rule||null,
+    scriptIds:scripts.map(i=>i.id),documentIds:docs.map(i=>i.id),compared,rule,
     testId:test?.id||null,trace:trace?.[0]?.trim()||''
   }
-  return {conflicts,testResult,canStart,opportunity,checks}
+  return {conflicts,discussion,testResult,canStart,opportunity,checks}
 }
 
 // All derived information must be calculated from the viewer's accessible evidence.
@@ -283,7 +323,7 @@ function facts(raw) {
   for(const row of raw.split(/[\n。；]/)) {
     const line=row.trim()
     const m=line.match(/^([^：:？?]{1,24})[：:]\s*([^？?]{1,80})$/)
-    if(!m || /拟定|暂定|建议|可能|如果|是否/.test(line))continue
+    if(!m || /拟定|暂定|建议|可能|如果|是否|假设|旧版|历史版本|上一版|下一版|待讨论/.test(line))continue
     const key=m[1].trim(), val=m[2].trim()
     if(key&&val)map.set(key,map.has(key)?null:{line,val})
   }

@@ -39,7 +39,15 @@ test('从发现旁白不一致，到分别确认 PPT、视频够用',async({page
 })
 test('未确认的私人原文留在浏览器，发送前能修正，收件人可核对，撤回后消失',async({page})=>{
   const posts=[]
-  page.on('request',r=>{if(r.method()==='POST')posts.push(r.postData())})
+  // Count writes to the app separately from browser-generated traffic.
+  // Check the private marker across ALL destinations, including third parties.
+  const leaks=[]
+  page.on('request',r=>{
+    const url=new URL(r.url())
+    if(url.origin===new URL(app.url).origin && r.method()==='POST')posts.push(r.postData())
+    if([r.url(),r.postData()||''].some(value=>value.includes('私人记录不可分享')||
+      value.includes(encodeURIComponent('私人记录不可分享'))))leaks.push(url.origin)
+  })
   await click(page,'个人 AI')
   await page.getByLabel('个人 AI 片段').fill('私人记录不可分享\n建议接口返回 pending')
   await click(page,'提取候选')
@@ -47,13 +55,19 @@ test('未确认的私人原文留在浏览器，发送前能修正，收件人�
   await page.getByLabel('接收人').selectOption('bing')
   await page.getByLabel('用途').fill('联调')
   await click(page,'预览共享')
+  await expect(page.getByRole('dialog')).toContainText('请核对 pending')
   expect(posts).toHaveLength(0)
+  expect(leaks).toEqual([])
   await click(page,'确认发送')
   await expect(page.getByText('请核对 pending',{exact:true})).toBeVisible()
+  expect(posts).toHaveLength(1)
+  expect(posts[0]).toContain('请核对 pending')
+  expect(leaks).toEqual([])
   expect(posts.join('')).not.toContain('私人记录不可分享')
   await click(page,'撤回分享')
   await click(page,'确认撤回')
   await expect(page.getByText('请核对 pending',{exact:true})).toHaveCount(0)
+  expect(leaks).toEqual([])
 })
 test('支持导入未见过的 DOCX 讲解稿，同步产生新用途',async({page})=>{
   const data=zipSync({'word/document.xml':strToU8('<w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>附录需要性能测试截图。</w:t></w:r></w:p></w:body></w:document>')})

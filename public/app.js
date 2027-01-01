@@ -222,9 +222,9 @@ function entry(body){
     <section class="welcome">
       ${brand()}
       <div class="pitch">
-        <span class="eyeline">${I('map',17)} 大学生团队协作</span>
-        <h1>队友发来的资料，<br>够你继续做了吗？</h1>
-        <p>把需求和资料放在一起。同知帮你匹配版本、发现分歧，最后由你确认能不能用。</p>
+        <span class="eyeline">${I('map',17)} 大学生软件项目协作</span>
+        <h1>同一条规则，<br>队友理解一样吗？</h1>
+        <p>同知核对你们共享的讲解稿、文字和测试记录，找出可能让队友返工的分歧。材料够不够用，由接手的人确认。</p>
       </div>
       <div class="horizon">${campus('arrival')}${bot('happy','hello')}</div>
     </section>
@@ -266,14 +266,14 @@ async function lobby(){
     <section class="scene">${campus('sky')}${bot('happy','mate')}
       <div class="lead"><div class="eyeline">${I(first?'team':'clock')} ${first?'第一次使用同知':'最近打开'}</div>
       <h1>${first?'开始一次团队协作':esc(projects[0].name)}</h1>
-      <p>${first?'把手头的资料放进项目，或者写下你还缺什么。队友分享后，同知会帮你找出可能用得上的版本。':esc(projects[0].goal||'继续核对资料，处理团队交接。')}</p>
+      <p>${first?'放入现有材料。同知会对照当前规则，帮你在联调或录制前发现差异、找到还缺的材料。':esc(projects[0].goal||'继续核对资料，处理团队交接。')}</p>
       <div class="actions">${first?btn('开始创建','new','primary','plus')+btn('加入项目','join','outline','link'):btn('打开最近项目','choose','primary','arrow',projects[0].id)}</div></div>
     </section>
     ${first?'':`<div class="spread"><h2>项目列表 <small>${projects.length} 个</small></h2>${actIcon('reset','lobby','刷新项目列表')}</div>
     <div class="projectlist">${projectList}</div>`}
     <section class="try-example">
-      <span class="tile">${I('play',18)}</span><div class="grow"><h2>看看一次答辩交接是怎样进行的</h2>
-      <p>用示例体验规则核对、补交录屏和验收。示例数据与你的项目分开保存。</p></div>
+      <span class="tile">${I('play',18)}</span><div class="grow"><h2>最后一个名额，提交时就占用吗？</h2>
+      <p>看看两种做法会把名额给谁，再判断一张截图能否同时用于 PPT 和视频。示例数据单独保存。</p></div>
       ${btn('先看示例','choose','outline','', 'default')}
     </section>
     </main></div></div>`
@@ -369,12 +369,17 @@ function recommendation(){
   const c=s.conflicts[0], i=s.tasks.findIndex(n=>n.candidate&&n.status!=='accepted')
   if(c) {
     if(c.kind==='test')return ['测试结果和规则对不上','同一版本的实测记录与名额规则不一致。先核对原始记录。',btn('查看实测记录','file','primary','',c.item.id)]
+    if(!canEditConflict(c))return [esc(conflictName(c)),
+      user(c.item.owner)+' 的「'+esc(c.item.title)+'」写着「'+esc(c.line)+'」，规则写着「'+esc(c.expected||c.reference)+'」。请核实原件和用途。',
+      btn('对照原文','why','primary','info')]
     const fact=c.kind==='fact'
     return [esc(conflictName(c)),
       fact?'讲解稿写着「'+esc(c.line)+'」，项目规则写着「'+esc(c.expected)+'」。':
       '你写的是「'+esc(c.line.replace(/^.*[：:]/,''))+'」，规则是「'+esc(c.reference.replace(/^提交只代表申请，|。$/g,''))+'」。',
       btn('核对旁白','script','primary','',c.item.id)]
   }
+  if(s.discussion)return ['名额在哪一步扣减？','两份材料分别写着提交即占位和获批才占位。先核对同一情境下的结果。',
+    btn('查看两种说法','why','primary','info')]
   if(i>=0){
     const n=s.tasks[i]
     return [n.status==='received'?'你收到了材料，还需要验看':'有一份'+kinds[n.kind]+'等你确认',
@@ -397,7 +402,7 @@ function historyRows(){
   const found=s.conflicts.length
   const evidence=[
     ['file','本版资料',sources.length+' 份可见资料 · '+ver(s.project),'浏览资料','nav','folder'],
-    [found?'alert':compared?'check':'clock',found?'发现 '+found+' 处差异':compared?'核对项目规则':'等待核对条件',esc(comparison),'查看规则依据','why',''],
+    [found||s.discussion?'alert':compared?'check':'clock',found?'发现 '+found+' 处差异':s.discussion?'占位时机待澄清':compared?'核对项目规则':'等待核对条件',esc(comparison),'查看规则依据','why',''],
     ['link','匹配交接材料',s.tasks.length?matches+' / '+s.tasks.length+' 项需求有候选，是否够用由你确认':'暂时没有需要匹配的用途',s.tasks.length?'查看需求':'添加需求',s.tasks.length?'history':'need','']
   ]
   return evidence.map(([key,headline,summary,label,a,k])=>`<button class="step ${key}" data-act="${a}" data-key="${k}" title="${label}"><i>${I(key,16)}</i><span><strong>${headline}</strong><small>${summary}</small></span>${I('right',15)}</button>`).join('')
@@ -409,6 +414,7 @@ function dashboard(){
   const p=s.project, pending=s.tasks.filter(n=>n.status!=='accepted')
   const waiting=pending.some(n=>n.kind==='video'&&!n.candidate)
   const question=!p.rule&&p.question&&(s.custom||['jia','bing'].includes(s.me))
+  const attention=s.conflicts.length||s.discussion
   const [head,sub,cta]=recommendation()
   const done=s.tasks.length-pending.length
   const first=s.custom&&!s.items.length&&!s.tasks.length
@@ -416,9 +422,9 @@ function dashboard(){
   return `<div class="spread intro">
     <div class="greeting"><h1>交接台</h1><span>${esc(p.goal||p.name)}</span></div>
     <span class="build">${ver(p)} <i></i> ${s.demo?'示例项目':s.custom?activeMembers().length+' 人协作':'小组项目'}</span></div>
-  <section class="focus ${s.conflicts.length?'attention':''}" aria-label="当前建议">
+  <section class="focus ${attention?'attention':''}" aria-label="当前建议">
     <div class="lead">
-      <div class="eyeline">${s.conflicts.length?I('alert',16)+' 规则检测 · 需要你核对':I('flag',16)+' 下一步'}</div>
+      <div class="eyeline">${attention?I('alert',16)+' 规则检测 · 需要你核对':I('flag',16)+' 下一步'}</div>
       <h2>${head}</h2><p>${sub}</p>
       <div class="actions">${cta}${first?'':btn('查看依据','why','explain','info')}</div>
     </div>
@@ -443,6 +449,7 @@ function dashboard(){
     ${s.feedback.length?`<section class="panel"><h2>队友的反馈</h2>${s.feedback.slice(-3).reverse().map(r=>`<div class="sent"><small>${user(r.owner)} · ${esc(s.items.find(i=>i.id===r.item).title)} · ${status[r.result]}</small><p>${esc(r.reason)}</p></div>`).join('')}</section>`:''}
     ${s.opportunity?`<section class="panel"><h2>提前准备录屏</h2><p>${user(s.opportunity.owner)} 计划测试审批流程，可以请对方顺手录下全过程。</p>${btn('查看计划','file','plain','',s.opportunity.id)}</section>`:''}
     ${question?questionBox():''}
+    ${s.demo&&!s.custom?'<section class="panel"><h2>最后一个名额给谁？</h2><p>甲先提交，管理员却先审核乙。换一种占位规则，结果会改变吗？</p>'+btn('试一试两种规则','example','outline')+'</section>':''}
     </div><div class="stack rail">
     ${first?`<section class="panel team-start"><h2>${hasPeers()?'和队友一起交接':'准备好邀请队友了？'}</h2>
       <p>${hasPeers()?'可以指定一位队友接收资料。':'可以先自己试用，再生成一次性邀请码。邀请前不需要公开个人资料。'}</p>
@@ -456,6 +463,34 @@ function dashboard(){
 function fileRow(i){
   return `<button class="file-row" data-act="file" data-key="${esc(i.id)}">${tag(i.kind)}<span class="grow"><strong>${esc(i.title)}</strong><small>${user(i.owner)} · ${ver(i)}</small></span>
     <small class="scope">${I(i.to==='private'?'lock':i.to==='all'?'team':'link',15)}${scope(i)}</small>${icon('right',16)}</button>`
+}
+const timingQuestion='只剩 1 个名额，甲提交但还未获批。还有几个名额可分配？请写出 0、1 或条件不足的理由。'
+function canEditConflict(c){
+  return c.item.kind==='script'&&c.item.owner===s.me
+}
+function discussionProof(){
+  if(!s.discussion)return ''
+  const quotes=[s.discussion.submit,s.discussion.approval].map(e=>{
+    const doc=s.items.find(item=>item.id===e.id)
+    return `<div><small>${user(doc.owner)} · ${esc(doc.title)} · ${ver(doc)}</small>${esc(e.line)}</div>`
+  }).join('')
+  const draft=s.me==='jia'&&!s.project.rule&&!s.project.question
+  return `<section class="proof"><h3>占位时机待澄清</h3><div class="diff">${quotes}</div>
+    <p>先核实两段话是否指同一次报名。相同条件下，可以用这道示例题区分两种做法。</p>
+    <div class="quote">${timingQuestion}</div>
+    ${draft?btn('带到设置核对','draft-question','outline')+'<small>只填入示例题，不附原文。保存前请确认要发给全体在组成员。</small>':
+      '<small>这是一道固定例题。请负责人核实适用条件，已有规则与问题保持不变。</small>'}</section>`
+}
+function exampleQuestion(){
+  popup('最后一个名额给谁？',`<p>虚构练习 · 两人都能排队，没有取消、过期或其他优先级。</p>
+    <p>还剩 1 个名额。甲先提交，管理员先尝试批准乙。你觉得谁会得到名额？</p>
+    <details class="more"><summary>对照两种做法</summary>
+      <div class="diff"><div><small>提交即锁位</small>甲先占用，剩余 0 个，乙不能直接获批。</div>
+      <div><small>审核通过才占位</small>甲提交后仍剩 1 个，乙先获批就能得到名额。</div></div>
+      <p>若甲也先获批，两种做法都给甲。仅测这种顺序，无法区分规则。</p>
+      <p>看同一份申请提交前、提交后和获批后的余量。审核通过才扣减时，应该是 1 → 1 → 0。只看“提交成功”不能判断。</p>
+    </details><small>本次练习不记录答案，不改变项目规则。</small>
+    <footer>${btn('回到交接台','close','primary')}</footer>`)
 }
 function questionBox(){
   const answers=Object.entries(s.answers)
@@ -507,6 +542,13 @@ function privateAI(){
     <small>没有连接你的个人 AI 账号。发送后可在下方撤回分享。</small></section>
     <section class="panel"><h2>我的定向分享</h2>${s.items.filter(i=>i.kind==='note'&&i.owner===s.me&&i.to!=='private').reverse().map(i=>`<div class="sent"><small>给 ${user(i.to)} · ${esc(i.purpose)}</small><p>${esc(i.content)}</p>${btn('撤回分享','remove','plain','',i.id)}</div>`).join('')||'<p>还没有发送过摘录</p>'}</section></div></div>`
 }
+function fillTimingQuestion(){
+  const input=app.querySelector('input[name=question]')
+  if(!input||s.me!=='jia'||input.value.trim()||input.form.elements.rule.value.trim())
+    throw Error('请保留已填写的问题和规则。仅在两项都为空时可填入例题。')
+  input.value=timingQuestion
+  input.focus()
+}
 function settings(){
   const p=s.project
   return title('项目负责人确认交付条件，每位成员可以修改自己的显示名称。')+
@@ -515,12 +557,14 @@ function settings(){
     ${field('项目名称','name',p.name)}${field('交付目标','goal',p.goal,'本周需要完成什么？',true)}
     <div class="two">${field('适用版本','version',p.version)}${field('程序包编号','build',p.build,'可空',true)}</div>
     ${area('当前规则','rule',p.rule,'每行一个字段，如「截止时间：周五」',true)}
-    ${field('待澄清的问题','question',p.question,'规则为空时由负责人和测试分别作答',true)}
+    ${field('待澄清的问题','question',p.question,'请写一个能区分不同结果的例子',true)}
+    <small>${s.custom?'问题面向全体在组成员，全部独立提交后互看。':'示例和固定角色试用由负责人和后端测试分别作答。'}正式规则留空时开启作答。修改规则、问题或版本会清空原答案。</small>
+    ${s.me==='jia'&&!p.rule&&!p.question?btn('填入名额例题','fill-question','plain'):''}
     <label class="inline"><input type="checkbox" name="split" ${p.split?'checked':''}>允许分段录制</label>
     </fieldset>${s.me==='jia'?submit('保存项目设置'):'<small>仅项目负责人可以变更条件。</small>'}</form></section>
     <div class="stack"><section class="panel"><h2>我的资料</h2><form data-do="profile">${field('显示名称','name',member(s.me).name)}${submit('更新名称','outline')}</form></section>
     <section class="panel"><div class="spread"><h2>项目成员</h2>${s.custom?btn('管理成员','members','plain'):''}</div>${activeMembers().map(m=>`<div class="person">${avatar(m.id)} ${esc(m.name)}<small>${esc(m.role)}</small></div>`).join('')}</section>
-    <section class="panel"><h2>判断范围</h2><p>文字匹配根据标题、版本、程序包和关键词给出候选。可核对报名规则、余量记录和「字段名：内容」格式的同名字段。图片、视频和 PDF 由人验看。</p></section></div></div>`
+    <section class="panel"><h2>判断范围</h2><p>文字匹配根据标题、版本、程序包和关键词给出候选。对照同版本同程序包的文字、讲解稿和测试记录。个人 AI 摘录仅作为建议。图片、视频和 PDF 由人验看。</p></section></div></div>`
 }
 function updateScope(form){
   const to=form.elements.to.value, hint=form.querySelector('.scope-hint')
@@ -615,7 +659,7 @@ async function filePopup(i,n){
   await previewFile(i)
 }
 function comparison(c){
-  const source=c.kind==='test'?'实测记录':'讲解稿原文'
+  const source=c.kind==='test'?'实测记录':c.item.kind==='script'?'讲解稿原文':'文字资料原文'
   return `<div class="diff"><div><small>${source}</small>${esc(c.line)}</div><div><small>项目规则</small>${esc(c.expected||c.reference||s.project.rule)}</div></div>`
 }
 function reviewScript(i,c=s.conflicts.find(x=>x.item.id===i.id)){
@@ -659,13 +703,14 @@ function taskEvidence(n){
 function showWhy(){
   const {sources,matches,derived,comparison:summary}=checkSummary(s)
   const test=s.items.find(i=>i.id===s.checks.testId)
-  const sourceList=sources.filter(i=>s.checks.scriptIds.includes(i.id)||i.id===s.checks.testId)
+  const sourceList=sources.filter(i=>s.checks.documentIds.includes(i.id)||i.id===s.checks.testId)
   const conflicts=s.conflicts.map((c,k)=>`<section class="proof">
     <div class="spread"><h3>${esc(conflictName(c))}</h3>
-    ${c.kind==='test'?btn('查看记录','file','outline','',c.item.id):btn('核对这处','resolve','outline','edit',k)}</div>
+    ${canEditConflict(c)?btn('核对这处','resolve','outline','edit',k):btn(c.kind==='test'?'查看记录':'打开原件','file','outline','',c.item.id)}</div>
     <small>${esc(c.item.title)} · ${user(c.item.owner)} · ${ver(c.item)}</small>${comparison(c)}</section>`).join('')
   const rules=`<div class="quote">${esc(s.project.rule||'负责人暂未设置规则')}</div>`
   popup('同知的核对依据',`<div class="eyeline">${I('layers',16)} 规则检测 · 本页没有调用模型</div>
+    ${discussionProof()}
     ${conflicts||`<section class="proof"><h3>项目规则 · ${ver(s.project)}</h3>${rules}
       <small>${esc(summary)}。按同名字段和明确的报名占位说法比对。</small></section>`}
     ${s.project.build||test?`<section class="proof"><h3>同一程序包的实测</h3>
@@ -678,7 +723,7 @@ function showWhy(){
         <span class="grow"><strong>${esc(n.title)}</strong><small>${esc(matchSummary(n))}</small></span>${I('right',16)}</button>`).join('')}
     </section>
     ${conflicts?`<details class="more"><summary>项目规则全文 · ${ver(s.project)}</summary>${rules}</details>`:''}
-    ${sourceList.length?`<details class="more"><summary>查看核对所用的讲解稿和实测记录（${sourceList.length}）</summary>${sourceList.map(fileRow).join('')}</details>`:''}
+    ${sourceList.length?`<details class="more"><summary>查看本次核对的资料（${sourceList.length}）</summary>${sourceList.map(fileRow).join('')}</details>`:''}
     <small>只核对你能看到的资料。修改、发送和验收均由你决定。</small>
     ${footNote()}`)
 }
@@ -860,6 +905,13 @@ async function action(key,k){
     case 'switch':people(true);break
     case 'switch-to':await choose(projectId,k);break
     case 'why':showWhy();break
+    case 'example':exampleQuestion();break
+    case 'draft-question':
+      if(!s.discussion||stale)throw Error('资料可能已更新，请先刷新项目并重新核对。')
+      close();page='settings';paint()
+      fillTimingQuestion()
+      break
+    case 'fill-question':fillTimingQuestion();break
     case 'need':popup('新增需求',`<small>为自己补充一项用途。请求前只有你能看到这项需求。</small>
       ${field('拿来做什么','title','','例如，实验报告第三节')}
       ${select('所需类型','kind',{image:'截图',video:'录屏',text:'文字资料'},'image')}
@@ -868,6 +920,7 @@ async function action(key,k){
     case 'script':reviewScript(i);break
     case 'resolve':{
       const c=s.conflicts[k]
+      if(!canEditConflict(c))return filePopup(c.item)
       reviewScript(s.items.find(x=>x.id===c.item.id),c)
       break
     }
