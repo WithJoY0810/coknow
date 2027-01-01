@@ -380,6 +380,10 @@ dialog[open],#toast:not(:empty),.focus,.scene {animation:arrive .2s ease-out}
   .pick .tile {display:none}
   .pick>svg {margin:0}
   .side-end {margin-left:auto}
+  .side-end:has([data-act=reset]) {display:flex;align-items:center}
+  .side-end>[data-act=reset].plain {display:flex;white-space:nowrap;font-size:12px;padding:5px;width:auto}
+  .side-end>[data-act=reset] svg {display:none}
+  aside:has([data-act=reset]) .pick {max-width:calc(100% - 190px)}
   .account {gap:1px}
   .account .av {width:29px;height:29px;font-size:12px}
   .front .side-end [data-act=signout] {display:flex;width:auto}

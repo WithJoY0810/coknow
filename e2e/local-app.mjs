@@ -18,6 +18,19 @@ export {expect}
 export const button=(page,name)=>page.getByRole('button',{name,exact:true})
 export const click=(page,name)=>button(page,name).click()
 export const field=(page,name)=>page.getByLabel(name,{exact:true})
+// Check the first viewport before any click on this screen. Playwright clicks
+// scroll off-screen buttons into view, which can otherwise mask a regression.
+export async function onFirstScreen(page,name){
+  const action=button(page,name)
+  await expect(action).toBeVisible()
+  const bounds=await action.evaluate(element=>{
+    const {left,right,top,bottom}=element.getBoundingClientRect()
+    const center=document.elementFromPoint((left+right)/2,(top+bottom)/2)
+    return {scrollY,inside:top>=0&&bottom<=innerHeight&&left>=0&&right<=innerWidth,
+      reachable:element.contains(center),top,bottom,left,right}
+  })
+  expect(bounds,name).toMatchObject({scrollY:0,inside:true,reachable:true})
+}
 export async function register(page,url,name){
   await page.goto(url)
   await click(page,'第一次使用，注册账号')

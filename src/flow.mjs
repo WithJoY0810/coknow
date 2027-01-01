@@ -45,7 +45,7 @@ export function extract(content) {
     const m=line.trim().match(/^(.{1,40}?)(?:需要|还缺|等待|缺少|需用|要用)(.{1,90}?)(截图|录屏|图片|视频|文档|报告|文本)$/)
     if (!m || /无需|不需要|不再|不缺/.test(line)) continue
     const kind=/截图|图片/.test(m[3])?'image':/录屏|视频/.test(m[3])?'video':'text'
-    results.push({title:m[1].trim(),kind,query:m[2].trim(),sourceLine:line.trim()})
+    results.push({title:m[1].trim(),kind,material:m[3],query:m[2].trim(),sourceLine:line.trim()})
   }
   return results.slice(0,30)
 }
@@ -92,11 +92,66 @@ function sameConditions(stored,p,n){
   const [version,build,rule]=JSON.parse(stored)
   return version===p.version && build===p.build && registrationConditions(rule)===registrationConditions(p.rule)
 }
+// A script starts with one opaque slot per extracted line. Once edited,
+// persist the slots in the project state, never in a shared document.
+function scriptNeeds(s,item){
+  return extract(item.content).map((n,index)=>({
+    ...n,id:item.id+'|'+(s.needSlots?.[item.id]?.[index]??index)
+  }))
+}
+function requirementKey(n){
+  return JSON.stringify([n.title,n.kind,n.material,n.query])
+}
+function uniqueNeeds(needs){
+  const unique=new Map()
+  for(const n of needs){
+    const key=requirementKey(n)
+    unique.set(key,unique.has(key)?null:n)
+  }
+  return unique
+}
+function updateNeedSlots(s,item,content){
+  const old=uniqueNeeds(scriptNeeds(s,item))
+  const next=extract(content)
+  const unique=uniqueNeeds(next)
+  const slots=next.map(n=>{
+    const key=requirementKey(n)
+    const previous=unique.get(key)&&old.get(key)
+    return previous?previous.id.split('|')[1]:randomUUID()
+  })
+  if(slots.length)(s.needSlots??={})[item.id]=slots
+  else if(s.needSlots)delete s.needSlots[item.id]
+}
+
+// Older snapshots used "scriptId|private sentence". Translate all four
+// references together, including on read, without mutating the caller.
+function migrateNeedLinks(state){
+  const legacy=id=>id?.includes('|')&&!/^[^|]+\|[0-9a-f-]+$/.test(id)
+  if(!state.items.some(i=>legacy(i.request?.task)||legacy(i.forNeed))&&
+    !state.reviews.some(r=>legacy(r.id))&&!state.progress?.some(e=>legacy(e.id)))return state
+  const s=structuredClone(state)
+  const aliases=new Map()
+  for(const item of s.items){
+    if(item.kind!=='script')continue
+    for(const n of uniqueNeeds(scriptNeeds(s,item)).values()){
+      if(n)aliases.set(item.id+'|'+n.sourceLine,n.id)
+    }
+  }
+  const resolve=id=>legacy(id)?aliases.get(id):id
+  for(const i of s.items){
+    if(i.request)i.request.task=resolve(i.request.task)
+    if(i.forNeed)i.forNeed=resolve(i.forNeed)
+  }
+  s.items=s.items.filter(i=>!i.request||i.request.task)
+  s.reviews=s.reviews.filter(r=>(r.id=resolve(r.id)))
+  if(s.progress)s.progress=s.progress.filter(e=>(e.id=resolve(e.id)))
+  return s
+}
 function tasksFor(s, who, items) {
   const p=s.project
   const manual=s.needs.filter(n=>n.owner===who && n.version===p.version)
   const auto=items.filter(i=>i.owner===who && i.kind==='script' && i.version===p.version)
-    .flatMap(i=>extract(i.content).map(n=>({...n,id:i.id+'|'+n.sourceLine,origin:i.id,
+    .flatMap(i=>scriptNeeds(s,i).map(n=>({...n,origin:i.id,
       owner:who,version:i.version,watch:/报名|名额|待审核|获批|审批/.test(n.query)})))
   const unique=new Map([...manual,...auto].map(n=>[n.id,n]))
   return [...unique.values()].map(n=>{
@@ -147,6 +202,18 @@ function timingEvidence(docs){
   const approval=evidence.find(e=>e.timing==='approval')
   return submit&&approval?{submit,approval}:null
 }
+function recordingTask(p,scripts,tasks){
+  if(!p.split||!p.build)return
+  const ready=scripts.filter(i=>i.build===p.build&&i.version===p.version&&
+    clauses(i.content).some(line=>/^开场已(?:定|确认)(?:[，,]可单独录制)?$/.test(line))&&
+    !/一镜到底|不可拆分|不能单独录|不(?:能|可|允许)分段|禁止分段|开场(?:未定|待定|需重录)/.test(i.content))
+  for(const script of ready){
+    const needs=tasks.filter(n=>n.origin===script.id&&n.version===p.version&&n.build===p.build)
+    if(needs.some(n=>/开场|片头|开头/.test(n.title)&&n.status!=='accepted'))continue
+    const videos=needs.filter(n=>n.kind==='video')
+    if(videos.length===1&&!videos[0].candidate)return videos[0]
+  }
+}
 function issues(s,who,items,tasks) {
   const p=s.project
   const current=items.filter(i=>i.version===p.version)
@@ -170,25 +237,31 @@ function issues(s,who,items,tasks) {
     const line=lines.find(x=>rule!==position(x))
     if(line&&!conflicts.some(c=>c.item===item&&c.line===line))conflicts.push({kind:item.kind,item,line,reference})
   }
-  const test=p.build && current.findLast(i=>i.kind==='test' && i.build===p.build &&
-    (s.custom||i.owner==='bing'|| i.owner==='jia'))
-  const trace=test && test.content.match(/^\s*1\s*(?:→|->)\s*([01])\s*(?:→|->)\s*0\s*$/m)
-  let testResult='unknown'
-  if(rule && trace) {
-    testResult=(trace[1]==='1')===(rule==='approval')?'consistent':'conflict'
-    if(testResult==='conflict') conflicts.push({kind:'test',item:test,line:trace[0].trim()})
+  const records=current.filter(i=>p.build&&i.kind==='test'&&i.build===p.build&&
+    (s.custom||i.owner==='bing'||i.owner==='jia'))
+  const traces=[]
+  for(const item of records){
+    for(const raw of item.content.split(/\r?\n/)){
+      const line=raw.trim()
+      const match=line.match(/^1\s*(?:→|->)\s*([01])\s*(?:→|->)\s*0$/)
+      if(match)traces.push({id:item.id,trace:line,timing:match[1]==='1'?'approval':'submit'})
+    }
   }
-  const canStart=p.split && tasks.some(n=>n.kind==='video' && n.status!=='accepted') &&
-    scripts.some(i=>/开场已定|开场已确认/.test(i.content) && !/一镜到底|不可拆分|不能单独录/.test(i.content))
+  const disputed=new Set(traces.map(t=>t.timing)).size>1
+  const mismatch=rule&&traces.find(t=>t.timing!==rule)
+  const testResult=!rule||!traces.length?'unknown':mismatch?'conflict':'consistent'
+  if(mismatch)conflicts.push({kind:'test',item:records.find(i=>i.id===mismatch.id),line:mismatch.trace,reference,disputed})
+  const trace=mismatch||traces[0]
+  const start=recordingTask(p,scripts,tasks)
   const waiting=tasks.some(n=>n.kind==='video' && /报名|审批|获批/.test(n.query) && !n.candidate)
   const opportunity=waiting?current.findLast(i=>i.kind==='text' && i.build===p.build &&
     Date.now()-(i.updated||i.created)<86400000 && /(?:会|准备|计划)完整跑一遍审批/.test(i.content) &&
     !/不可|不允许|禁止|取消|不会/.test(i.content)):undefined
   const checks={
-    scriptIds:scripts.map(i=>i.id),documentIds:docs.map(i=>i.id),compared,rule,
-    testId:test?.id||null,trace:trace?.[0]?.trim()||''
+    scriptIds:scripts.map(i=>i.id),documentIds:docs.map(i=>i.id),compared,rule,hasTiming:ruleLines.length>0,
+    testId:trace?.id||records.at(-1)?.id||null,trace:trace?.trace||'',traces,disputed
   }
-  return {conflicts,discussion,testResult,canStart,opportunity,checks}
+  return {conflicts,discussion,testResult,canStart:!!start,startTaskId:start?.id,opportunity,checks}
 }
 
 // Only an explicitly shared review of this exact delivery can reopen a request.
@@ -211,7 +284,7 @@ function visibleItems(s,who){
   const linked=new Set(visible.filter(i=>i.request).map(i=>i.request.task.split('|')[0]))
   for(const script of s.items){
     if(script.kind==='script'&&linked.has(script.id)&&script.version===s.project.version)
-      for(const n of extract(script.content))current.add(script.id+'|'+n.sourceLine)
+      for(const n of scriptNeeds(s,script))current.add(n.id)
   }
   return visible.map(i=>{
     if(i.request){
@@ -248,15 +321,19 @@ function sharedProgress(s,who,tasks){
 // All derived information must be calculated from the viewer's accessible evidence.
 export function view(s,who) {
   check(s.members.some(m=>m.id===who&&!m.left),'请选择有效成员')
+  s=migrateNeedLinks(s)
   const items=visibleItems(s,who)
   const tasks=tasksFor(s,who,items)
+  const findings=issues(s,who,items,tasks)
+  const timing=s.project.questionKind==='timing'
+  const eligible=s.members.filter(m=>!m.left&&(s.custom||['jia','bing'].includes(m.id)))
+  const open=s.project.question && !(timing?findings.checks.hasTiming:s.project.rule)
+  const ballot=open&&eligible.some(m=>m.id===who)?{
+    timing,canAnswer:!s.answers[who],complete:eligible.every(m=>s.answers[m.id])
+  }:null
   const answers={}
-  if(s.custom){
-    if(s.answers[who])answers[who]=s.answers[who]
-    if(s.members.filter(m=>!m.left).every(m=>s.answers[m.id]))Object.assign(answers,Object.fromEntries(Object.entries(s.answers).filter(([key])=>s.members.some(m=>m.id===key&&!m.left))))
-  }else if(['jia','bing'].includes(who)){
-    if(s.answers[who]) answers[who]=s.answers[who]
-    if(s.answers.jia && s.answers.bing) Object.assign(answers,s.answers)
+  if(ballot)for(const {id} of eligible){
+    if((ballot.complete||id===who)&&s.answers[id])answers[id]=s.answers[id]
   }
   // Tie a shared review to the original request only for that exact purpose.
   // Never send the private need ID as part of feedback.
@@ -267,13 +344,13 @@ export function view(s,who) {
     if(delivery.replyId&&delivery.forNeed===id)entry.requestId=delivery.replyId
     return entry
   })
-  return {demo:s.demo,me:who,members:s.members,project:s.project,items,tasks,answers,feedback,
+  return {demo:s.demo,custom:!!s.custom,me:who,members:s.members,project:s.project,items,tasks,ballot,answers,feedback,
     progress:sharedProgress(s,who,tasks),
-    ...issues(s,who,items,tasks)}
+    ...findings}
 }
 
 export function apply(state,who,action) {
-  const s=structuredClone(state)
+  const s=structuredClone(migrateNeedLinks(state))
   const v=view(s,who), p=s.project
   const ids=s.members.filter(m=>!m.left).map(m=>m.id)
   const item=s.items.find(i=>i.id===action.id)
@@ -299,7 +376,10 @@ export function apply(state,who,action) {
         if (Object.hasOwn(c,k)) p[k]=text(c[k],['build','version'].includes(k)?32:300,!['name','version'].includes(k))
       }
       if(c.split!==undefined) p.split=oneOf(c.split,[true,false])
-      if(['rule','question','version'].some(k=>p[k]!==state.project[k])) s.answers={}
+      if(c.questionKind!==undefined)p.questionKind=oneOf(c.questionKind,['manual','timing'])
+      else if(p.question!==state.project.question)delete p.questionKind
+      if(!p.question||p.questionKind==='manual')delete p.questionKind
+      if(['rule','question','questionKind','version'].some(k=>p[k]!==state.project[k]))s.answers={}
       break
     }
     case 'profile':{
@@ -328,8 +408,18 @@ export function apply(state,who,action) {
       item.declined={reason:text(action.reason??'',150,true)}
       break
     }
+    case 'decide': {
+      check(who==='jia'&&v.ballot?.timing&&v.ballot.complete,'请负责人在全员作答后定案')
+      const timing=oneOf(action.timing,['approval','submit'])
+      const clause=timing==='approval'?'审核通过才占位。':'提交即占位。'
+      p.rule=text([p.rule,clause].filter(Boolean).join('\n'),300)
+      p.question=''
+      delete p.questionKind
+      s.answers={}
+      break
+    }
     case 'answer':
-      check((s.custom||['jia','bing'].includes(who)) && !p.rule && p.question && !s.answers[who],'无法作答')
+      check(v.ballot?.canAnswer,'无法作答')
       s.answers[who]=text(action.answer,80)
       break
     case 'need':
@@ -390,17 +480,21 @@ export function apply(state,who,action) {
       else {
         if (action.type==='sync') check(['text','script','test'].includes(item.kind) && item.to==='all' && !item.attachment,'仅限团队共享的纯文字资料')
         else check(item.kind==='script','仅支持直接修改自己的讲解稿')
-        item.content=text(action.content,32000)
+        const content=text(action.content,32000)
+        if(item.kind==='script'&&content!==item.content)updateNeedSlots(s,item,content)
+        item.content=content
         item.updated=Date.now()
       }
       if(item.kind==='script'){
-        const remaining=new Set(action.type==='remove'?[]:extract(item.content).map(n=>item.id+'|'+n.sourceLine))
+        if(action.type==='remove'&&s.needSlots)delete s.needSlots[item.id]
+        const remaining=new Set(action.type==='remove'?[]:scriptNeeds(s,item).map(n=>n.id))
         const obsolete=id=>id?.startsWith(item.id+'|')&&!remaining.has(id)
         if(s.progress)s.progress=s.progress.filter(e=>!obsolete(e.id))
         s.items=s.items.filter(i=>!obsolete(i.request?.task))
+        s.reviews=s.reviews.filter(r=>!obsolete(r.id))
+        for(const i of s.items)if(obsolete(i.forNeed))delete i.forNeed
       }
-      s.reviews=s.reviews.filter(r=>r.item!==item.id && (!r.id.startsWith(item.id+'|') ||
-        (action.type==='edit' && item.content.includes(r.id.slice(item.id.length+1)))))
+      s.reviews=s.reviews.filter(r=>r.item!==item.id)
       break
     case 'review': {
       const task=v.tasks.find(t=>t.id===action.id)

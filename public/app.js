@@ -1,5 +1,5 @@
 import {parseFile,excerptChoice,scan} from './files.js'
-import {checkSummary,matchSummary,conflictName,testSummary,proposedEdit} from './evidence.js'
+import {nextStep,checkSummary,matchSummary,conflictName,testSummary,proposedEdit} from './evidence.js'
 const $=s=>document.querySelector(s)
 const app=$('#app'),modal=$('#modal')
 const esc=v=>String(v??'').replace(/[<>&"']/g,x=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[x]))
@@ -159,6 +159,8 @@ async function load(reset=false){
       const board=app.querySelector('.team-progress'),summary=app.querySelector('.team-link p')
       if(board)board.outerHTML=progressPanel()
       if(summary)summary.textContent=progressSummary()
+      const overview=app.querySelector('.focus .team-overview')
+      if(overview)overview.textContent=teamOverview(nextStep(s).gap)
     }
     return
   }
@@ -176,8 +178,13 @@ function replaceSnapshot(data){
   const term=$('#search')?.value
   const old=s
   if(s&&s.me===data.me){
+    // A draft question and its explicit type must survive refresh as a pair.
+    const fields=app.querySelector('form[data-do=project]')?.elements
+    const questionChanged=fields&&(fields.question.value!==fields.question.defaultValue||
+      fields.questionKind.checked!==fields.questionKind.defaultChecked)
     for(const el of app.querySelectorAll('form[data-do] [name]:not(:disabled)')){
-      if(el.tagName==='SELECT' ? el.value!=='' : el.type==='checkbox' ? el.checked!==el.defaultChecked : el.value!==el.defaultValue){
+      const changed=el.tagName==='SELECT' ? el.value!=='' : el.type==='checkbox' ? el.checked!==el.defaultChecked : el.value!==el.defaultValue
+      if(changed||(questionChanged&&['question','questionKind'].includes(el.name))){
         changes.push({form:el.form.dataset.do,name:el.name,value:el.type==='checkbox'?el.checked:el.value})
       }
     }
@@ -189,9 +196,10 @@ function replaceSnapshot(data){
   for(const change of changes){
     const box=app.querySelector('form[data-do="'+change.form+'"]')?.elements.namedItem(change.name)
     if(!box)continue
-    if(change.form==='answer'&&old.project.question!==s.project.question)continue
+    if(change.form==='answer'&&['question','questionKind','rule','version'].some(k=>old.project[k]!==s.project[k]))continue
     if(change.form==='project'&&old.project[change.name]!==s.project[change.name]){
-      conflicts.push('「'+box.closest('label').textContent.trim()+'」的最新值为 '+String(s.project[change.name]||'空'))
+      const value=change.name==='questionKind'?(s.project.questionKind==='timing'?'名额例题':'手写问题'):s.project[change.name]
+      conflicts.push('「'+box.closest('label').textContent.trim()+'」的最新值为 '+String(value||'空'))
     }
     if(box.type==='checkbox')box.checked=change.value
     else box.value=change.value
@@ -426,6 +434,7 @@ function progress(req){
       ${step(!!review,reply?last:'验收反馈',review?esc(review.reason||'未填写备注')+(mine?(review.notify?' · 已分享给队友':' · 仅自己可见'):''):
         mine?'判断和备注默认仅自己可见。':'对方主动分享后，判断和备注会显示在这里。',review?.at)}
     </ol>
+    ${mine&&req.delivery==='more'?'<p>对方仍会看到补交要求。只有主动分享新的验收判断或撤回请求，才会停止这条提醒。</p>':''}
     <footer>${mine?btn('撤回请求','remove','plain','',req.id):''}
       ${reply?btn('查看原件','file','outline','file',reply.id):''}
       ${canReview?btn('查看验收','review','primary','',s.tasks.indexOf(task)):''}
@@ -433,6 +442,7 @@ function progress(req){
     </footer>`)
 }
 function handoffSource(n){
+  if(n.status==='accepted'&&outgoing(n)?.delivery==='more')return '你已确认，对方仍会看到补交要求'
   if(n.candidate)return avatar(n.candidate.owner)+user(n.candidate.owner)+' · '+ver(n.candidate)
   const sent=sentFor(n),waiting=sent.filter(awaitingReply)
   if(waiting.length)return I('clock',15)+' 等待 '+waiting.map(i=>user(i.to)).join('、')+' 回复'
@@ -492,19 +502,29 @@ function paint(){
 function title(sub,side=''){
   return `<div class="spread intro"><div><h1>${links[page]}</h1><p>${esc(sub)}</p></div>${side}</div>`
 }
-function recommendation(incoming){
-  const pending=s.tasks.filter(n=>n.status!=='accepted')
-  if(s.custom){
-    const req=incoming.find(row=>row.action)?.req
-    if(req&&!s.conflicts.length&&!s.discussion)return [user(req.owner)+(req.delivery==='more'?' 希望你补充':' 需要你提供')+kinds[req.request.kind],
-      requestedText(req),replyActions(req,true),req]
-    if(!s.items.length&&!pending.length)return ['从你手上的工作开始',
-      '已经有讲解稿或文件？添加后默认只有你能看到。还在等队友的资料？先写下需要什么。',
-      btn('添加第一份资料','add','primary','plus')+btn('新增需求','need','outline','inbox')]
-    if(pending.length&&!pending.some(n=>n.candidate)&&!hasPeers()&&!s.conflicts.length)
-      return ['还缺一份'+kinds[pending[0].kind],esc(pending[0].title)+' 需要「'+esc(pending[0].query)+'」。可以自己添加，也可以邀请队友一起完成。',btn('补充材料','supply','primary','',s.tasks.indexOf(pending[0]))]
-  }
-  const c=s.conflicts[0], i=s.tasks.findIndex(n=>n.candidate&&!['accepted','rejected'].includes(n.status))
+function teamOverview(gap){
+  const role=member(s.me).role
+  const info=gap?member(gap.owner).name+' 的「'+gap.title+'」'+(gap.status==='waiting'?'还缺材料':'待验收')+'。':''
+  return '你的分工是'+role+'。'+info+progressSummary()
+}
+function recommendation(incoming,step){
+  const {kind,req,task,conflict:c}=step
+  if(kind==='answer')return ['请独立作答',esc(s.project.question),btn('回答问题','focus-answer','primary')]
+  if(kind==='decide')return ['全员已作答','对照大家的判断后，由你确认项目规则。',s.ballot.timing?
+    btn('核对并定案','decide-preview','primary'):btn('确认项目规则','nav','primary','','settings')]
+  if(kind==='waitingAnswers'||kind==='waitingDecision')return [
+    kind==='waitingAnswers'?'你已作答，等待其他成员':'全员已作答，等待负责人定案',
+    kind==='waitingAnswers'?'全员提交后才能互看回答。':'可以对照回答，规则由负责人确认。',
+    btn('查看核对情况','focus-answer','outline')]
+  if(kind==='outstanding')return ['你已确认，对方仍会看到补交要求',
+    '你只私下确认了「'+esc(task.title)+'」。若无需补交，请勾选发送并再次确认够用。',btn('查看验收','review','primary','',s.tasks.indexOf(task))]
+  if(kind==='disputed'||c?.disputed)return ['实测记录相互矛盾，待核实',esc(testSummary(s)),btn('核对记录','why','primary','info')]
+  if(kind==='reply')return [user(req.owner)+(req.delivery==='more'?' 希望你补充':' 需要你提供')+kinds[req.request.kind],
+    requestedText(req),replyActions(req,true),req]
+  if(kind==='start')return ['从你手上的工作开始',
+    '已经有讲解稿或文件？添加后默认只有你能看到。还在等队友的资料？先写下需要什么。',
+    btn('添加第一份资料','add','primary','plus')+btn('新增需求','need','outline','inbox')]
+  if(kind==='supply')return ['还缺一份'+kinds[task.kind],esc(task.title)+' 需要「'+esc(task.query)+'」。可以自己添加，也可以邀请队友一起完成。',btn('补充材料','supply','primary','',s.tasks.indexOf(task))]
   if(c) {
     if(c.kind==='test')return ['测试结果和规则对不上','同一版本的实测记录与名额规则不一致。先核对原始记录。',btn('查看实测记录','file','primary','',c.item.id)]
     if(!canEditConflict(c))return [esc(conflictName(c)),
@@ -516,10 +536,10 @@ function recommendation(incoming){
       '你写的是「'+esc(c.line.replace(/^.*[：:]/,''))+'」，规则是「'+esc(c.reference.replace(/^提交只代表申请，|。$/g,''))+'」。',
       btn('核对旁白','script','primary','',c.item.id)]
   }
-  if(s.discussion)return ['名额在哪一步扣减？','两份材料分别写着提交即占位和获批才占位。先核对同一情境下的结果。',
+  if(kind==='discussion')return ['名额在哪一步扣减？','两份材料分别写着提交即占位和获批才占位。先核对同一情境下的结果。',
     btn('查看两种说法','why','primary','info')]
-  if(i>=0){
-    const n=s.tasks[i]
+  if(kind==='review'){
+    const n=task,i=s.tasks.indexOf(n)
     if(n.status==='recheck'&&n.previous?.item!==n.candidate.id)
       return ['队友交付了新材料','请重新验收「'+esc(n.candidate.title)+'」。',btn('重新核对','review','primary','',i)]
     if(n.status==='recheck')return ['交付条件有更新','请重新核对「'+esc(n.title)+'」使用的材料。',btn('重新核对','review','primary','',i)]
@@ -527,9 +547,11 @@ function recommendation(incoming){
       user(n.candidate.owner)+' 的「'+esc(n.candidate.title)+'」匹配了「'+esc(n.title)+'」。请确认内容够不够用。',
       btn('查看匹配材料','review','primary','',i)]
   }
-  if(pending.length){
-    const n=pending.find(t=>!sentFor(t).some(awaitingReply))||pending[0]
+  if(kind==='need'){
+    const n=task
     const sent=sentFor(n),open=sent.find(awaitingReply),last=sent.at(-1)
+    if(s.startTaskId===n.id)return ['开场可以先录','「'+esc(n.title)+'」仍缺录屏。该讲解稿的开场已定，项目允许分段录制。',
+      open?btn('查看交接进度','progress','primary','',open.id):btn('查看需求详情','detail','primary','',s.tasks.indexOf(n))]
     if(open)return ['等待 '+user(open.to)+(open.delivery==='more'?' 补交材料':' 交付'),
       '「'+esc(n.title)+'」等待回复，材料送达后会在这里显示。',btn('查看交接进度','progress','primary','',open.id)]
     if(n.status==='rejected'&&outgoing(n)?.id===n.candidate?.replyId&&n.candidate?.replyId)
@@ -538,9 +560,17 @@ function recommendation(incoming){
       btn('调整请求','detail','primary','',s.tasks.indexOf(n))]
     if(n.status==='rejected')return ['还有材料需要补充','「'+esc(n.title)+'」暂时不够用。可再发一条请求，也可以自己补充。',
       btn('查看需求详情','detail','primary','',s.tasks.indexOf(n))]
-    return [s.canStart?'开场可以先录':'还有 '+pending.length+' 项材料待补充',
+    return ['还有 '+step.count+' 项材料待补充',
       '「'+esc(n.title)+'」还缺'+esc(n.query)+kinds[n.kind]+'。可以把具体要求发给队友。',
       btn('预览材料请求','detail','primary','',s.tasks.indexOf(n))]
+  }
+  if(kind==='team'&&teamSpace()){
+    const empty=!s.items.length&&!s.tasks.length
+    const actions=empty?btn('添加第一份资料','add','outline','plus')+btn('新增需求','need','outline','inbox'):
+      s.tasks.length?btn('回看交接记录','history','outline','clock'):''
+    return [s.tasks.length?'本次交接已完成':'看看团队分工和进展',
+      '<span class="team-overview">'+esc(teamOverview(step.gap))+'</span>',
+      btn('查看分工与进展','nav','primary','team','team')+actions]
   }
   const sent=incoming[0]
   if(!s.tasks.length&&sent)return [sent.feedback?.result==='accepted'?'队友已确认材料':'材料已交付给 '+user(sent.req.owner),
@@ -573,14 +603,14 @@ function taskActions(n,i){
 function dashboard(){
   const p=s.project, pending=s.tasks.filter(n=>n.status!=='accepted')
   const waiting=pending.some(n=>n.kind==='video'&&!n.candidate)
-  const question=!p.rule&&p.question&&(s.custom||['jia','bing'].includes(s.me))
-  const attention=s.conflicts.length||s.discussion
+  const step=nextStep(s)
+  const attention=['conflict','discussion','disputed'].includes(step.kind)
   const incoming=assigned()
   const shown=new Set(incoming.map(row=>row.feedback))
   const feedback=s.feedback.filter(r=>!shown.has(r))
-  const [head,sub,cta,featured]=recommendation(incoming)
+  const [head,sub,cta,featured]=recommendation(incoming,step)
   const done=s.tasks.length-pending.length
-  const first=s.custom&&!s.items.length&&!s.tasks.length
+  const first=s.custom&&!s.items.length&&!s.tasks.length&&!s.ballot
   const shots=s.demo&&!s.custom&&waiting&&s.me==='ding'
   return `<div class="spread intro">
     <div class="greeting"><h1>交接台</h1><span>${esc(p.goal||p.name)}</span></div>
@@ -594,7 +624,9 @@ function dashboard(){
     </div>
     <img class="handoff-art" src="/art.svg" alt="">
   </section>
-  <div class="grid board"><div class="stack">${requests(incoming.filter(row=>row.req!==featured))}
+  <div class="grid board"><div class="stack">
+    ${s.ballot?questionBox():''}
+    ${requests(incoming.filter(row=>row.req!==featured))}
     ${first?`<section class="first-guide"><h2>材料会怎样交到你手里？</h2>
       <ol>
         <li><strong>你留下用途</strong><p>在讲解稿里写“答辩 PPT 需要登录截图”，或新增一条需求。</p></li>
@@ -616,7 +648,6 @@ function dashboard(){
     </section>`}
     ${feedback.length?`<section class="panel"><h2>队友的反馈</h2>${feedback.slice(-3).reverse().map(r=>`<div class="sent"><small>${user(r.owner)} · ${esc(s.items.find(i=>i.id===r.item).title)} · ${status[r.result]}</small><p>${esc(r.reason)}</p></div>`).join('')}</section>`:''}
     ${s.opportunity?`<section class="panel"><h2>提前准备录屏</h2><p>${user(s.opportunity.owner)} 计划测试审批流程，可以请对方顺手录下全过程。</p>${btn('查看计划','file','plain','',s.opportunity.id)}</section>`:''}
-    ${question?questionBox():''}
     ${s.demo&&!s.custom?'<section class="panel"><h2>最后一个名额给谁？</h2><p>甲先提交，管理员却先审核乙。换一种占位规则，结果会改变吗？</p>'+btn('试一试两种规则','example','outline')+'</section>':''}
     </div><div class="stack rail">
     ${first&&teamSpace()?`<section class="panel team-start"><h2>${hasPeers()?'和队友一起交接':'准备好邀请队友了？'}</h2>
@@ -646,7 +677,7 @@ function discussionProof(){
     const doc=s.items.find(item=>item.id===e.id)
     return `<div><small>${user(doc.owner)} · ${esc(doc.title)} · ${ver(doc)}</small>${esc(e.line)}</div>`
   }).join('')
-  const draft=s.me==='jia'&&!s.project.rule&&!s.project.question
+  const draft=s.me==='jia'&&!s.project.question
   return `<section class="proof"><h3>占位时机待澄清</h3><div class="diff">${quotes}</div>
     <p>先核实两段话是否指同一次报名。相同条件下，可以用这道示例题区分两种做法。</p>
     <div class="quote">${timingQuestion}</div>
@@ -664,9 +695,20 @@ function exampleQuestion(){
     </details><small>本次练习不记录答案，不改变项目规则。</small>
     <footer>${btn('回到交接台','close','primary')}</footer>`)
 }
+function answerList(){
+  return Object.entries(s.answers).map(([id,v])=>`<p>${user(id)} · ${esc(v)}</p>`).join('')
+}
 function questionBox(){
-  const answers=Object.entries(s.answers)
-  return `<section class="panel"><h2>独立核对</h2><p>${esc(s.project.question)}</p>${(s.custom?answers.length===activeMembers().length:answers.length===2)?answers.map(([id,v])=>`<p>${user(id)} · ${esc(v)}</p>`).join('')+'<small>请负责人根据讨论结果确认规则。</small>':answers.length?'<small>等对方独立回答后再对照。</small>':`<form data-do="answer">${field('我的判断','answer')}${submit('提交判断')}</form>`}</section>`
+  const content=s.ballot.complete?answerList()+'<small>请负责人根据讨论结果确认规则。</small>':
+    s.ballot.canAnswer?`<form data-do="answer">${field('我的判断','answer')}${submit('提交判断')}</form>`:
+    '<small>等对方独立回答后再对照。</small>'
+  return `<section class="panel" id="ballot" tabindex="-1"><h2>独立核对</h2><p>${esc(s.project.question)}</p>${content}</section>`
+}
+function decisionPreview(){
+  popup('核对并定案',`<p>${esc(s.project.question)}</p>${answerList()}
+    <h3>保留已有规则</h3><div class="quote">${esc(s.project.rule||'暂无')}</div>
+    ${select('追加占位规则','timing',{'':'请选择',approval:'审核通过才占位。',submit:'提交即占位。'},'')}
+    <p>确认后将结束核对并清空本轮回答。相关讲解稿需原作者自行修改。</p>${foot('确认追加规则')}`,'decide')
 }
 function library(){
   return title('这里仅显示你有权查看的资料。',btn(watcher?'停止同步':'同步目录','watch','outline','sync'))+
@@ -716,9 +758,10 @@ function privateAI(){
 }
 function fillTimingQuestion(){
   const input=app.querySelector('input[name=question]')
-  if(!input||s.me!=='jia'||input.value.trim()||input.form.elements.rule.value.trim())
-    throw Error('请保留已填写的问题和规则。仅在两项都为空时可填入例题。')
+  if(!input||s.me!=='jia'||input.value.trim()||s.checks.hasTiming)
+    throw Error('已有问题或占位规则，请先核对现有设置。')
   input.value=timingQuestion
+  input.form.elements.questionKind.checked=true
   input.focus()
 }
 function settings(){
@@ -730,8 +773,10 @@ function settings(){
     <div class="two">${field('适用版本','version',p.version)}${field('程序包编号','build',p.build,'可空',true)}</div>
     ${area('当前规则','rule',p.rule,'每行一个字段，如「截止时间：周五」',true)}
     ${field('待澄清的问题','question',p.question,'请写一个能区分不同结果的例子',true)}
-    <small>${s.custom?'问题面向全体在组成员，全部独立提交后互看。':'示例和固定角色试用由负责人和后端测试分别作答。'}正式规则留空时开启作答。修改规则、问题或版本会清空原答案。</small>
-    ${s.me==='jia'&&!p.rule&&!p.question?btn('填入名额例题','fill-question','plain'):''}
+    ${s.me==='jia'&&!s.checks.hasTiming&&!p.question?btn('填入名额例题','fill-question','plain'):''}
+    <label class="inline"><input type="checkbox" name="questionKind" value="timing" ${p.questionKind==='timing'?'checked':''}>按报名占位例题发起核对</label>
+    <small>${s.custom?'问题面向全体在组成员，全部独立提交后互看。':'示例和固定角色试用由负责人和后端测试分别作答。'}名额例题允许保留其他规则，已有明确占位规则时关闭。手写问题只在规则为空时开启。</small>
+    <small>保存前请注意，修改规则、问题、题型或版本会清空原答案。</small>
     <label class="inline"><input type="checkbox" name="split" ${p.split?'checked':''}>允许分段录制</label>
     </fieldset>${s.me==='jia'?submit('保存项目设置'):'<small>仅项目负责人可以变更条件。</small>'}</form></section>
     <div class="stack"><section class="panel"><h2>我的资料</h2><form data-do="profile">${field('显示名称','name',member(s.me).name)}
@@ -829,6 +874,8 @@ function display(i){
 async function filePopup(i,n){
   if(n) {
     const previous=n.previous?.item===i.id?n.previous:null
+    const request=i.replyId&&i.forNeed===n.id?outgoing(n):null
+    const direct=request?.id===i.replyId&&!!request
     popup('核对'+kinds[n.kind],`<p>${esc(n.title)} · 关键词「${esc(n.query)}」</p><h3>${esc(i.title)}</h3>${display(i)}${taskEvidence(n)}
       ${n.status==='recheck'?`<p class="warning">${previous?'相关规则已变，请重新核对用途。':'队友交付了新材料，请重新验收。'}</p>`:''}
       ${previous?`<div class="last-review"><div class="grow"><strong>上次判断 · ${status[previous.result]}</strong>
@@ -837,8 +884,16 @@ async function filePopup(i,n){
       <small>请实际验看后再确认。此选择只对这个用途有效。</small>
       ${field('核对备注','reason','','例如，还缺审核通过的画面',true)}
       ${i.owner!==s.me?`<label class="inline"><input type="checkbox" name="notify">将本次判断和备注发给分享人（${user(i.owner)}）</label>`:''}
-      ${i.replyId&&i.forNeed===n.id&&outgoing(n)?.id===i.replyId?'<small>勾选并选择「需要补充」，队友的交接台才会出现补交提醒。</small>':''}
+      ${i.owner!==s.me?'<small class="notify-hint" aria-live="polite">「需要补充」仅自己记录，判断和备注不会发送。</small>':''}
+      ${direct&&request.delivery==='more'?'<p class="warning">已发过补交要求。仅自己确认不会撤销对方的补交提醒。如已够用，请勾选发送并确认。</p>':''}
       <footer>${btn('需要补充','decision','plain','','rejected')}${n.status==='accepted'?'':btn('仅标为收到','decision','outline','','received')}${btn('确认够用','decision','primary','check','accepted')}</footer>`)
+    const notify=modal.querySelector('[name=notify]')
+    if(notify)notify.onchange=()=>{
+      modal.querySelector('.notify-hint').textContent=notify.checked?
+        (direct?'选择「需要补充」将向'+member(i.owner).name+'发送补交要求和备注。':
+          '判断和备注将发给'+member(i.owner).name+'，不会发起定向补交。'):
+        '「需要补充」仅自己记录，判断和备注不会发送。'
+    }
     modal.querySelector('form').dataset.target=n.id
     modal.querySelector('[name=reason]').maxLength=200
   } else popup(i.title,display(i)+`${deliveryInfo(i)}${replyActions(i)}${i.content?btn('导出文字','export','plain','',i.id):''}${s.custom&&!i.request&&!i.replyId&&i.owner===s.me?btn('调整可见范围','visibility','outline','',i.id):''}<footer>${i.owner===s.me?btn('撤回分享','remove','plain','',i.id):''}${i.owner===s.me&&i.kind==='script'?btn('修改讲解稿','script','outline','',i.id):''}${btn('关闭资料','close','primary')}</footer>`)
@@ -889,7 +944,10 @@ function taskEvidence(n){
 function showWhy(){
   const {sources,matches,derived,comparison:summary}=checkSummary(s)
   const test=s.items.find(i=>i.id===s.checks.testId)
-  const sourceList=sources.filter(i=>s.checks.documentIds.includes(i.id)||i.id===s.checks.testId)
+  const traces=s.checks.traces
+  const sourceList=sources.filter(i=>s.checks.documentIds.includes(i.id)||i.id===s.checks.testId||traces.some(t=>t.id===i.id))
+  const start=s.tasks.find(n=>n.id===s.startTaskId)
+  const origin=start&&s.items.find(i=>i.id===start.origin)
   const conflicts=s.conflicts.map((c,k)=>`<section class="proof">
     <div class="spread"><h3>${esc(conflictName(c))}</h3>
     ${canEditConflict(c)?btn('核对这处','resolve','outline','edit',k):btn(c.kind==='test'?'查看记录':'打开原件','file','outline','',c.item.id)}</div>
@@ -900,9 +958,12 @@ function showWhy(){
     ${conflicts||`<section class="proof"><h3>项目规则 · ${ver(s.project)}</h3>${rules}
       <small>${esc(summary)}。按同名字段和明确的报名占位说法比对。</small></section>`}
     ${s.project.build||test?`<section class="proof"><h3>同一程序包的实测</h3>
-      ${test?`<small>${esc(test.title)} · ${user(test.owner)} · ${esc(s.checks.trace||'没有可识别的序列')}</small>`:''}
+      ${traces.map(t=>{
+        const source=s.items.find(i=>i.id===t.id)
+        return `<small>${esc(source.title)} · ${user(source.owner)} · ${ver(source)} · ${esc(t.trace)}</small>`
+      }).join('')}
       <p>${esc(testSummary(s))}</p></section>`:''}
-    ${s.canStart?'<p class="quote">项目允许分段录制，当前讲解稿已确认开场，还有录屏未验收。可以先录开场。</p>':''}
+    ${origin?`<p class="quote">项目允许分段录制。「${esc(origin.title)}」· ${ver(origin)} 开场已定，「${esc(start.title)}」仍缺录屏，可以先录开场。</p>`:''}
     <section class="proof"><h3>交接材料 · ${matches} / ${s.tasks.length} 项有候选</h3>
       <small>从你的讲解稿提取 ${derived} 项，手动添加 ${s.tasks.length-derived} 项。图片、视频和附件原件仍需你验看。</small>
       ${s.tasks.map((n,k)=>`<button class="explain-row" data-act="${n.candidate?'review':'detail'}" data-key="${k}">
@@ -1116,6 +1177,8 @@ async function action(key,k){
       fillTimingQuestion()
       break
     case 'fill-question':fillTimingQuestion();break
+    case 'focus-answer':($('#ballot input')||$('#ballot')).focus();break
+    case 'decide-preview':decisionPreview();break
     case 'need':popup('新增需求',`<small>为自己补充一项用途。请求前只有你能看到这项需求。</small>
       ${field('拿来做什么','title','','例如，实验报告第三节')}
       ${select('所需类型','kind',{image:'截图',video:'录屏',text:'文字资料'},'image')}
@@ -1204,7 +1267,8 @@ async function send(form){
       return
     }
     case 'login':sessionStorage.access=values.code.trim();page='home';await load(true);return
-    case 'project':await change({type,changes:{...values,split:!!values.split}},'已更新项目条件');return
+    case 'decide':await change({type,timing:values.timing},'已追加占位规则，核对结束','home');return
+    case 'project':await change({type,changes:{...values,questionKind:values.questionKind||'manual',split:!!values.split}},'已更新项目条件');return
     case 'need':filter='all';await change({type,...values,watch:!!values.watch,reuseReplies:!!values.reuseReplies},'已添加');return
     case 'preview':popup('共享预览',`<p>以下内容将作为一条建议，定向发送给 ${user(values.to)}。</p>
       <small>接收人 · ${user(values.to)} · ${ver(s.project)}</small>
@@ -1273,7 +1337,10 @@ document.addEventListener('submit',e=>{
   if(e.target.dataset.reading)return
   runCommand(e.submitter,()=>send(e.target))
 })
-document.addEventListener('input',e=>{if(e.target.id==='search')$('#results').innerHTML=results(e.target.value)})
+document.addEventListener('input',e=>{
+  if(e.target.id==='search')$('#results').innerHTML=results(e.target.value)
+  if(e.target.name==='question')e.target.form.elements.questionKind.checked=false
+})
 document.addEventListener('change',async e=>{
   if(e.target.name==='to'&&e.target.form)updateScope(e.target.form)
   if(e.target.id!=='upload'||!e.target.files[0])return

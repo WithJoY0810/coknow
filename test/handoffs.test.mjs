@@ -1,6 +1,27 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {apply,view,workspace} from '../src/flow.mjs'
+import {nextStep} from '../public/evidence.js'
+
+test('已发补交后私人确认不代表队友收到取消，明确通知后才可结束提醒',()=>{
+  const {ask,add,read,update}=example()
+  const req=ask()
+  const item=add('peer','jia','原材料',{replyId:req.id}).id
+  const id=read().tasks[0].id
+  const review=(result,reason,notify=false)=>update({type:'review',item,id,result,reason,notify})
+  review('received','个人记事')
+  assert.equal(nextStep(read()).kind,'review')
+  review('rejected','请再提供结果',true)
+  review('accepted','私人确认')
+  assert.equal(read().tasks[0].status,'accepted')
+  assert.equal(nextStep(read()).kind,'outstanding')
+  assert.equal(nextStep(read('peer')).req.delivery,'more')
+  assert.doesNotMatch(JSON.stringify(read('peer')),/私人确认|个人记事/)
+  review('accepted','无需再补',true)
+  assert.equal(nextStep(read()).kind,'team')
+  assert.equal(read('peer').items.find(i=>i.id===req.id).delivery,'delivered')
+  assert.doesNotMatch(JSON.stringify(read('other')),/无需再补|私人确认|请再提供结果/)
+})
 
 function example(){
   let s=workspace('交接检查')
@@ -58,7 +79,8 @@ test('不通过自动需求编号、回复或验收记录泄露私有讲解稿�
   const secret='内部核算数字'
   const script=add('jia','private','报告需要'+secret+'文档。',{}, {kind:'script'})
   const task=read().tasks[0]
-  assert.ok(task.id.includes(secret))
+  assert.ok(task.sourceLine.includes(secret))
+  assert.ok(!task.id.includes(secret))
   const req=add('jia','peer','请提供公开摘要',{requestId:task.id})
   assert.deepEqual(read('peer').items[0].request,{kind:'text',open:true})
   const reply=add('peer','jia','公开摘要',{replyId:req.id})
