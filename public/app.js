@@ -131,7 +131,7 @@ async function change(action,msg='',goto=page){
     close()
     page=goto
     paint()
-    if(['add','edit','review'].includes(action.type))window.scrollTo(0,0)
+    if(['add','edit','review','answer','decide'].includes(action.type))window.scrollTo(0,0)
     if(msg) notice(msg)
   } catch(e){
     if(config.real&&e.status===404)await lobby()
