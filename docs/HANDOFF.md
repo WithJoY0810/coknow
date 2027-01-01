@@ -10,7 +10,9 @@
 | 0.6.2 | [afda05f](https://github.com/WithJoY0810/coknow/commit/afda05f8cb9c5f290bb82f99359e1f88f2f928ac) · feat(ux): guide first handoff and recover failed actions for v0.6.2 |
 | 0.6.2 补测 | [b26b276](https://github.com/WithJoY0810/coknow/commit/b26b2766c79803d03d3eaa71c6ed4e708465235a) · 检查真实保存完成后再筛选 |
 | 0.6.3 | [8190696](https://github.com/WithJoY0810/coknow/commit/81906962f01b8b6689e45606f2e9d8045b7c59eb) · feat(evidence): explain rule matches and reversible reviews for v0.6.3 |
-| 0.6.4 | HEAD · feat(team): coordinate private handoffs and opt-in progress for v0.6.4 |
+| 0.6.4 | [9f4f116](https://github.com/WithJoY0810/coknow/commit/9f4f11645d660af72ed4004271a88b4f8bae053d) · feat(team): coordinate private handoffs and opt-in progress for v0.6.4 |
+
+最新功能提交为 `9f4f11645d660af72ed4004271a88b4f8bae053d`。其后的交接记录只更新文档。继续开发请以[分支最新提交](https://github.com/WithJoY0810/coknow/commits/feat/product-ui/)为准。可用 `git diff --stat 693972c..HEAD` 查看完整修改范围。
 
 ## 已实现与修改范围
 
@@ -33,12 +35,12 @@
 
 测试命令及实测环境见 [开发记录](DEVELOPMENT.md)，使用方法见 [README](../README.md)。
 
-| 阶段 | Node 功能 | Edge 浏览器 | 构建与语法 |
-|---|---:|---:|---|
-| 0.6.1 | 23/23 | 7/7 | 通过 |
-| 0.6.2 | 23/23 | 10/10 | 通过 |
-| 0.6.3 | 28/28 | 14/14 | 通过 |
-| 0.6.4 | 35/35 | 20/20 | 通过 |
+| 阶段 | Node 功能 | Edge 浏览器 | 构建与语法 | GitHub Actions · Chromium |
+|---|---:|---:|---|---|
+| 0.6.1 | 23/23 | 7/7 | 通过 | [通过](https://github.com/WithJoY0810/coknow/actions/runs/52971598614) |
+| 0.6.2 | 23/23 | 10/10 | 通过 | [补测后通过](https://github.com/WithJoY0810/coknow/actions/runs/52973044338) |
+| 0.6.3 | 28/28 | 14/14 | 通过 | [通过](https://github.com/WithJoY0810/coknow/actions/runs/52973622272) |
+| 0.6.4 | 35/35 | 20/20 | 通过 | [通过](https://github.com/WithJoY0810/coknow/actions/runs/53102205906) |
 
 **待解决**　未在本机运行真实 Ollama。接口替身只验证授权、失败处理和候选编辑。规则覆盖有限的明确句式，图片和视频须由人验看。未在真实托管网关或手机实机上验收。撤回无法删除对方已下载的副本。
 
