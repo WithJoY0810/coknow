@@ -128,9 +128,27 @@ test('拒绝只给请求人，公开标题可修改并随时停止共享，手�
   }finally{await peer.close()}
 })
 
+// Start the app with its polling clock paused. Each test controls which request
+// observes revoked access first, while both still use the real SQLite service.
+async function pauseBeforeLogin(peer){
+  const now=Date.now()
+  await peer.clock.install({time:now})
+  await peer.clock.pauseAt(now+60_000)
+}
+async function removePeer(page){
+  await click(page,'团队进展')
+  await click(page,'管理成员')
+  await click(page,'移除')
+  await click(page,'确认移除')
+  await expect(page.locator('dialog .person')).toHaveCount(1)
+}
+const dataResponse=(peer,method)=>peer.waitForResponse(r=>
+  new URL(r.url()).pathname==='/api/data'&&r.request().method()===method)
+
 test('成员可更新职责，定向资料不进入全员列表，移除成员后其旧页面失去访问权',async({page,browser,site})=>{
   const peer=await browser.newPage()
   try{
+    await pauseBeforeLogin(peer)
     await setup(page,peer,site)
     await click(peer,'团队进展')
     await click(peer,'编辑资料')
@@ -157,15 +175,33 @@ test('成员可更新职责，定向资料不进入全员列表，移除成员�
     await click(peer,'添加资料')
     await field(peer,'标题').fill('旧页面提交')
     await field(peer,'正文或说明').fill('已失去权限')
-    await click(page,'团队进展')
-    await click(page,'管理成员')
-    await click(page,'移除')
-    await click(page,'确认移除')
-    await expect(page.locator('dialog .person')).toHaveCount(1)
+    await removePeer(page)
+    const save=dataResponse(peer,'POST')
     await click(peer,'保存资料')
+    expect((await save).status()).toBe(404)
     await expect(button(peer,'开始创建')).toBeVisible()
     await expect(peer.locator('body')).not.toContainText(/分工清单|大赛答辩/)
     await expect(peer.locator('#page-error')).toContainText('访问权限')
+  }finally{await peer.close()}
+})
+
+test('移除成员后后台轮询先发现撤权，关闭未提交的资料并返回工作空间',async({page,browser,site})=>{
+  const peer=await browser.newPage()
+  try{
+    await pauseBeforeLogin(peer)
+    await setup(page,peer,site)
+    await click(peer,'添加资料')
+    await field(peer,'标题').fill('未提交的联调记录')
+    await expect(button(peer,'保存资料')).toBeVisible()
+    await removePeer(page)
+    const poll=dataResponse(peer,'GET')
+    await peer.clock.fastForward(5600)
+    expect((await poll).status()).toBe(404)
+    await expect(button(peer,'开始创建')).toBeVisible()
+    await expect(button(peer,'保存资料')).toHaveCount(0)
+    await expect(peer.getByRole('dialog')).toBeHidden()
+    await expect(peer.locator('body')).not.toContainText('大赛答辩')
+    await expect(peer.locator('#toast')).toContainText('访问权限')
   }finally{await peer.close()}
 })
 
