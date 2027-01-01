@@ -1,8 +1,25 @@
-# 同知 CoKnow 接手说明
+# 同知研发交接
+
+**v0.6.4 网页原型** · [本机运行](../README.md) · [操作指南](guide.md) · [开发与验证](DEVELOPMENT.md) · [版本变化](CHANGELOG.md)
+
+## 代码与测试导览
+
+| 需要改什么 | 从哪里读 | 对应检查 |
+| --- | --- | --- |
+| 规则比对、材料匹配和验收 | [业务逻辑](../src/flow.mjs) 的 `apply` 更新项目，`view` 按成员生成可见结果。[依据说明](../public/evidence.js) 处理差异展示和改稿 | [匹配](../test/flow.test.mjs) · [证据](../test/evidence.test.mjs) · [双账号核对](../test/coordination.test.mjs) |
+| 请求、补交与进展 | [业务逻辑](../src/flow.mjs) 处理交付和可见范围，[交接台](../public/app.js) 展示个人待办和团队进展 | [补交与撤回](../test/handoffs.test.mjs) · [公开进展](../test/collaboration.test.mjs) · [三人流程](../e2e/handoffs.spec.mjs) |
+| 网页和文件导入 | [页面](../public/index.html) · [交互](../public/app.js) · [样式](../public/style.css) · [文件](../public/files.js) · [Word 正文](../public/word.js) | [布局](../e2e/layout.spec.mjs) · [首次使用](../e2e/onboarding.spec.mjs) · [端到端测试目录](../e2e/) |
+| Windows 启动与本机服务 | [启动脚本](../start.cmd) 调用 [启动器](../launcher.mjs)。[命令行入口](../server.mjs) 默认使用[本机账号与 SQLite](../local.mjs)，兼容旧版演示和固定角色试用 | [服务](../test/service.test.mjs) · [正常退出](../test/lifecycle.test.mjs) |
+| 项目接口、云端与构建 | [共享项目接口](../worker.mjs) 供本机和托管版使用。[项目表](../drizzle/0000_projects.sql) · [构建脚本](../build.mjs) | [权限、持久化和并发](../test/workspaces.test.mjs) · [自动检查](../.github/workflows/check.yml) |
+
+## 容易漏掉的关联
+
+- 新增前端文件时，同步检查 `local.mjs`、`server.mjs` 和 `build.mjs` 的静态文件清单。图标和插画在 [art.js](../public/art.js)、[guide-art.js](../public/guide-art.js) 与 SVG 中。
+- 生成候选和差异前，先按当前成员裁剪可见材料。由讲解稿生成的需求编号可能包含原句。请求接收人通过请求编号回复，团队进展使用成员另填的标题。
+- 浏览器约每 5.5 秒轮询。接口的 `revision` 由客户端原样回传。只读进度更新可以保留正在编辑的草稿，服务端仍按数据库完整修订号校验写入。
+- 版本号在 [package.json](../package.json) 和 [package-lock.json](../package-lock.json) 中同步。使用 `git log -1 --format="%H %s"` 确认提交，`git status --short --branch` 确认本地改动。
 
 ## 版本与提交
-
-当前工作区为 **0.6.4 网页原型**，延续 v0.6.3（8190696）。使用 `git status --short --branch` 核对当前分支与未提交修改。查看[产品范围](product.md)、[双账号核对步骤](guide.md)、[试用表](trial.md)和[参赛交付清单](competition.md)。
 
 | 版本 | 实现提交 |
 |---|---|
@@ -11,33 +28,15 @@
 | 0.6.2 补测 | [b26b276](https://github.com/WithJoY0810/coknow/commit/b26b2766c79803d03d3eaa71c6ed4e708465235a) · 检查真实保存完成后再筛选 |
 | 0.6.3 | [8190696](https://github.com/WithJoY0810/coknow/commit/81906962f01b8b6689e45606f2e9d8045b7c59eb) · feat(evidence): explain rule matches and reversible reviews for v0.6.3 |
 | 0.6.4 团队进展 | [9f4f116](https://github.com/WithJoY0810/coknow/commit/9f4f11645d660af72ed4004271a88b4f8bae053d) · feat(team): coordinate private handoffs and opt-in progress for v0.6.4 |
-| 0.6.4 规则核对 | `f07e240` · 共享资料核对、名额例题、条件复查与项目资料同步 |
+| 0.6.4 规则核对 | [f07e240](https://github.com/WithJoY0810/coknow/commit/f07e240634eaa0e8f766720690a9fc0a52aba371) · 共享资料核对、名额例题、条件复查与项目资料同步 |
 | 0.6.4 交付跟踪 | [6f7428d](https://github.com/WithJoY0810/coknow/commit/6f7428dfe2c5c7f252110af403d1c9b716e57db6) · 定向请求、交付进度和重新验收 |
+| 0.6.4 整合 | [ea97257](https://github.com/WithJoY0810/coknow/commit/ea9725775a65bb22b9eda0a57df678215a18d3f5) · 三条开发线合并，补交与团队进度联动 |
 
-## 已实现与修改范围
+## 验证范围
 
-保留账号注册登录、多项目、成员邀请、资料上传与撤回、私有和定向可见、需求匹配、验收反馈、规则检测及独立示例。
+以下各分支的测试数都包含基础用例，整合结果单列。运行环境与命令见[开发记录](DEVELOPMENT.md)。
 
-- 0.6.1 更新 `public/app.js`、`public/art.js`、`public/mark.svg`、`public/index.html`、`public/style.css` 的入口、导航、交接台与响应式设计。修正 `server.mjs` 和 `local.mjs` 的显式关闭流程。新增 `test/lifecycle.test.mjs` 和 `e2e/layout.spec.mjs`。
-- 0.6.2 修改 `public/app.js` 与 `public/style.css`，新增 `e2e/local-app.mjs` 和 `e2e/onboarding.spec.mjs`，覆盖首用、邀请、附件和异常恢复。
-- 0.6.3 修改 `src/flow.mjs`、`public/app.js`、`public/files.js`、`public/style.css`，新增 `public/evidence.js`、`test/evidence.test.mjs`、`e2e/evidence.spec.mjs`。同步 `build.mjs`、`local.mjs`、`server.mjs` 的静态资源清单。
-- 0.6.4 调整 `src/flow.mjs` 的可见文字筛选和规则比较，`public/evidence.js`、`public/app.js` 展示待澄清的原句与固定练习。新增 `test/coordination.test.mjs` 和 `e2e/coordination.spec.mjs`。未改变数据库格式、默认分享范围或模型调用方式。
-- 0.6.4 在 `public/app.js`、`public/style.css` 完成团队进展、成员分工、定向交付、拒绝和补交。`src/flow.mjs`、`worker.mjs` 实现成员可见范围、进展授权和并发保护。新增 `test/collaboration.test.mjs`、`e2e/collaboration.spec.mjs`，补充 `test/workspaces.test.mjs` 和 `README.md`。
-- 0.6.4 在 `src/flow.mjs` 校验请求有效性、筛选接收人可见字段、分离普通匹配和定向回复。`public/app.js` 和 `public/style.css` 提供交接进度、收件人待办、补交和撤回入口。新增 `test/handoffs.test.mjs` 与 `e2e/handoffs.spec.mjs`，使用说明见 README。
-- 各阶段同步 `package.json`、`package-lock.json` 的版本和 `docs/DEVELOPMENT.md`、`docs/CHANGELOG.md`、本文件。各次精确文件列表可用 `git show --stat <提交号>` 查看。
-
-## 当前架构
-
-1. `public/app.js` 通过模板和事件委托渲染原生 JS 单页应用。文件解析在 `public/files.js` 与 `public/word.js`，视觉资源在 `public/art.js`、`public/guide-art.js` 和 SVG。静态白名单由本机、旧版服务与 `build.mjs` 分别维护。
-2. `node server.mjs` 默认走 `local.mjs` 的账号、会话、SQLite 和附件实现，调用 `worker.mjs` 共享项目接口。托管版使用可信身份网关、D1 和 R2。旧版 `--demo` 和 `--team` 保留独立身份及数据目录。
-3. `src/flow.mjs` 负责可见范围、规则、候选、需求、验收与状态变更。浏览器按约 5.5 秒轮询，编辑时抑制覆盖。模型为可选的本机 Ollama 摘录，默认关闭。
-4. 对外返回前先裁剪成员可见资料，再计算候选和问题。团队进展按公开用途单独计算。接口 `revision` 是不透明标识，客户端原样回传。只读进度更新不触发写入冲突，数据库仍执行完整版本检查。原有项目无需新增数据库表。
-
-## 验证与后续
-
-测试命令及实测环境见 [开发记录](DEVELOPMENT.md)，使用方法见 [README](../README.md)。
-
-| 阶段 | Node 功能 | 浏览器 | 构建与语法 | GitHub Actions · Chromium |
+| 阶段 | Node 功能 | 浏览器 | 构建与语法 | 验证来源 |
 |---|---:|---:|---|---|
 | 0.6.1 | 23/23 | 7/7 | 通过 | [通过](https://github.com/WithJoY0810/coknow/actions/runs/52971598614) |
 | 0.6.2 | 23/23 | 10/10 | 通过 | [补测后通过](https://github.com/WithJoY0810/coknow/actions/runs/52973044338) |
@@ -45,11 +44,11 @@
 | 0.6.4 团队进展 | 35/35 | 20/20 | 通过 | [通过](https://github.com/WithJoY0810/coknow/actions/runs/53102205906) |
 | 0.6.4 规则核对 | 33/33 | 16/16 | 通过 | 本机验证 |
 | 0.6.4 交付跟踪 | 32/32 | 16/16 | 通过 | 本机 Chrome |
+| **0.6.4 整合** | **44/44** | **24/24** | **通过** | 本机 Edge · [主分支检查](https://github.com/WithJoY0810/coknow/actions/workflows/check.yml?query=branch%3Amain) |
 
-**待解决**　未在本机运行真实 Ollama。接口替身只验证授权、失败处理和候选编辑。规则覆盖有限的明确句式，图片和视频须由人验看。未在真实托管网关或手机实机上验收。撤回无法删除对方已下载的副本。
+## 下一轮验证
 
-**下一步**　用两个真实成员和脱敏材料先完成电脑与 Android 之间的交接，记录受阻、恢复、撤权和重连的时间。另测规则不识别的转述、场景缺失和对象不同的反例。自动生成区分题、定向作答与跨阶段归档没有实现。
-
-**建议下一步**　让三位未参与开发的同学按 [README 的三人试用流程](../README.md#三人试用) 各自完成一次交接，记录首次交付用时、是否误选范围、是否分得清已收到与已确认。再根据试用反馈选择下一处改动。切换到托管环境前用独立测试项目核对身份网关、数据库和附件权限。
-
-**建议下一步**　在 0.7 验证本机模型的授权、失败恢复和提炼质量。当前工作空间按账号隔离，模型建议必须由用户决定是否分享。
+1. 请三名未参与开发的同学按[三人试用流程](guide.md#三人试用)交接，记录用时、误选范围及收到与确认的区别。用[试用表](research/trial.md)单独记录失败和反例。
+2. 用脱敏材料验证电脑与 Android 真机之间的接续、撤权和重连。浏览器窄屏测试只覆盖布局。切换到托管环境前，独立核对网关身份、数据库与附件权限。
+3. 用转述、缺少场景的表述和不同业务对象验证规则的边界。当前规则只支持部分明确句式，图片和视频由人工验看。自动拟题、定向作答与跨阶段归档仍待实现。
+4. 本地模型的授权和失败恢复已有接口替身覆盖，真实 Ollama 的提炼质量仍待验证。未经本人预览确认的摘录不能共享。

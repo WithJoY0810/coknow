@@ -1,16 +1,22 @@
-node_modules/
+# 本机工作空间与环境配置
 .local/
 .env
 .env.*
-*.log
-playwright-report/
-test-results/
-.DS_Store
-Thumbs.db
-*.tmp
 *.local
-.vscode/
-.idea/
 
+# 依赖与构建
+node_modules/
 dist/
 .wrangler/
+
+# 测试输出与日志
+playwright-report/
+test-results/
+*.log
+*.tmp
+
+# 操作系统与编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
