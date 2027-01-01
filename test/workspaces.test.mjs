@@ -96,7 +96,7 @@ async function accounts(t){
   }
   const a=await connect('小杨'), b=await connect('小周')
   const {id}=await (await a.send('projects',{name:'答辩',displayName:'小杨'})).json()
-  return {a,b,id}
+  return {a,b,id,connect}
 }
 test('两个独立账户登录、交付附件、验收反馈、退出重登并撤回',async t=>{
   const {a,b,id}=await accounts(t)
@@ -147,4 +147,48 @@ test('邀请撤销、个人资料可见性、移除成员与示例隔离',async 
   assert.equal((await a.read('default')).demo,true)
   assert.equal((await a.read(id)).demo,false)
   assert.equal((await a.act(id,{type:'sample'})).status,400)
+})
+
+test('三账号的文件、进展与修订号按权限隔离，旁观者不会因私有操作被迫刷新',async t=>{
+  const {a,b,id,connect}=await accounts(t)
+  const c=await connect('小夏')
+  for(const [peer,displayName] of [[b,'小周'],[c,'小夏']]){
+    const {invite}=await (await a.act(id,{type:'invite'})).json()
+    assert.equal((await peer.send('join',{code:invite.code,displayName})).status,200)
+  }
+  const peer=(await b.read(id)).me
+  const initial=await c.read(id)
+  const config=async user=>(await (await user.send('config')).json()).accountKey
+  assert.notEqual(await config(b),await config(c))
+  const task=(await (await a.act(id,{type:'need',kind:'image',query:'表单',title:'保密草稿'})).json()).tasks[0]
+  const item={version:'V1',build:'',title:'表单截图',content:'第一版',kind:'image',to:'jia'}
+  const upload=await b.act(id,{type:'add',item,file:{mime:'image/png',data:'T0s='}})
+  const file=(await upload.json()).items[0]
+  const path='file/'+file.id
+  assert.equal((await a.send(path,null,id)).status,200)
+  assert.equal((await c.send(path,null,id)).status,404)
+  const before=await b.read(id)
+  const review={type:'review',result:'accepted',id:task.id,item:file.id,reason:'内部验收记录'}
+  assert.equal((await a.act(id,review)).status,200)
+  assert.deepEqual(await b.read(id),before)
+  assert.deepEqual(await c.read(id),initial)
+  const changed=await c.send('data',{revision:initial.revision,action:{type:'profile',name:'小夏',role:'答辩'}},id)
+  assert.equal(changed.status,200)
+  assert.equal((await a.read(id)).tasks[0].status,'accepted')
+  await a.act(id,{type:'publish',id:task.id,title:'答辩配图'})
+  const published=await c.read(id)
+  assert.equal(published.revision,(await changed.json()).revision,'只读进展不影响第三人的写入版本')
+  assert.deepEqual(published.progress,[{owner:'jia',title:'答辩配图',status:'accepted'}])
+  assert.doesNotMatch(JSON.stringify(published),/保密草稿|内部验收记录|表单|第一版/)
+  assert.equal((await c.act(id,{type:'unpublish',id:task.id})).status,400)
+  const other=(await (await a.send('projects',{name:'实验设计',displayName:'小杨'})).json()).id
+  assert.equal((await a.send(path,null,other)).status,404)
+  assert.equal((await b.send('data',null,other)).status,404)
+  await b.act(id,{type:'visibility',id:file.id,to:'private'})
+  assert.equal((await a.send(path,null,id)).status,404)
+  assert.equal((await c.read(id)).progress[0].status,'waiting')
+  await a.act(id,{type:'kick',id:peer})
+  assert.equal((await b.send('data',null,id)).status,404)
+  assert.equal((await b.send(path,null,id)).status,404)
+  assert.equal((await b.send('data',{revision:before.revision,action:{type:'profile',name:'小周'}},id)).status,404)
 })

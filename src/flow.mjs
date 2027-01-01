@@ -52,7 +52,7 @@ export function extract(content) {
 
 // Keep the explanation on the exact code path that admitted a candidate.
 function matchReason(target,item) {
-  if(item.version!==target.version || target.kind!==item.kind ||
+  if(item.request || item.version!==target.version || target.kind!==item.kind ||
      (target.build && target.build!==item.build))return null
   if(target.id && item.forNeed===target.id && item.to===target.owner)return {by:'reply'}
   const title=item.title.toLowerCase(),content=item.content.toLowerCase()
@@ -94,7 +94,8 @@ function tasksFor(s, who, items) {
       } else if (previous.item===candidate?.id) status=previous.result
     }
     const evidence=candidate?matchReason(target,candidate):null
-    return {...target,status,candidate,previous,evidence}
+    const shared=s.progress?.find(x=>x.owner===who && x.id===n.id)
+    return {...target,status,candidate,previous,evidence,sharedAs:shared?.title}
   })
 }
 
@@ -140,10 +141,52 @@ function issues(s,who,items,tasks) {
   return {conflicts,testResult,canStart,opportunity,checks}
 }
 
+// Only an explicitly shared review of this exact delivery can reopen a request.
+// A private judgment, or a review for a different purpose, is invisible here.
+function deliveryInfo(s,request){
+  if(request.declined)return {delivery:'declined'}
+  if(request.version!==s.project.version||request.build!==s.project.build||
+    s.members.some(m=>m.left&&(m.id===request.to||m.id===request.owner)))return {delivery:'closed'}
+  const reply=s.items.findLast(i=>i.replyId===request.id)
+  if(!reply)return {delivery:'open'}
+  const feedback=s.reviews.findLast(r=>r.notify&&r.item===reply.id&&r.id===request.request.task&&r.owner===request.owner)
+  return feedback?.result==='rejected'?{delivery:'more',supplement:feedback.reason}:{delivery:'delivered'}
+}
+
+// Internal links for auto-extracted needs may contain an entire private sentence.
+// Strip them before deriving candidates, conflicts or any other response fields.
+function visibleItems(s,who){
+  return s.items.filter(i=>i.owner===who||i.to===who||(i.to==='all'&&!i.personal)).map(i=>{
+    if(i.request)return {...i,...deliveryInfo(s,i),request:i.owner===who?i.request:{kind:i.request.kind}}
+    if(i.forNeed && i.to!==who){
+      const {forNeed,...safe}=i
+      return safe
+    }
+    return i
+  })
+}
+
+// Public progress only contains explicitly published labels and coarse states.
+// No task IDs, keywords, materials, review comments or private denominators.
+function sharedProgress(s,who,tasks){
+  const byOwner=new Map([[who,tasks]])
+  const active=new Set(s.members.filter(m=>!m.left).map(m=>m.id))
+  const list=[]
+  for(const entry of s.progress||[]){
+    if(!active.has(entry.owner)||entry.version!==s.project.version)continue
+    if(!byOwner.has(entry.owner))byOwner.set(entry.owner,tasksFor(s,entry.owner,visibleItems(s,entry.owner)))
+    const task=byOwner.get(entry.owner).find(n=>n.id===entry.id)
+    if(!task)continue
+    const status=task.status==='accepted'?'accepted':task.status==='waiting'||task.status==='rejected'?'waiting':'review'
+    list.push({owner:entry.owner,title:entry.title,status})
+  }
+  return list
+}
+
 // All derived information must be calculated from the viewer's accessible evidence.
 export function view(s,who) {
-  check(s.members.some(m=>m.id===who),'请选择有效成员')
-  const items=s.items.filter(i=>i.owner===who||i.to===who||(i.to==='all'&&!i.personal))
+  check(s.members.some(m=>m.id===who&&!m.left),'请选择有效成员')
+  const items=visibleItems(s,who)
   const tasks=tasksFor(s,who,items)
   const answers={}
   if(s.custom){
@@ -156,6 +199,7 @@ export function view(s,who) {
   const feedback=s.reviews.filter(r=>r.notify && items.some(i=>i.id===r.item&&i.owner===who)).
     map(({owner,item,result,reason,at})=>({owner,item,result,reason,at}))
   return {demo:s.demo,me:who,members:s.members,project:s.project,items,tasks,answers,feedback,
+    progress:sharedProgress(s,who,tasks),
     ...issues(s,who,items,tasks)}
 }
 
@@ -174,6 +218,8 @@ export function apply(state,who,action) {
       check(s.custom && who==='jia' && action.id!=='jia' && s.access.some(x=>x.member===action.id),'无法移除成员')
       s.access=s.access.filter(x=>x.member!==action.id)
       s.members.find(m=>m.id===action.id).left=true
+      delete s.answers[action.id]
+      if(s.progress)s.progress=s.progress.filter(e=>e.owner!==action.id)
       s.invite=null
       break
     }
@@ -187,9 +233,32 @@ export function apply(state,who,action) {
       if(['rule','question','version'].some(k=>p[k]!==state.project[k])) s.answers={}
       break
     }
-    case 'profile':
-      s.members.find(m=>m.id===who).name=text(action.name,20)
+    case 'profile':{
+      const name=text(action.name,20)
+      check(!s.members.some(m=>m.id!==who&&!m.left&&m.name===name),'已有同名成员，请换个昵称')
+      const me=s.members.find(m=>m.id===who)
+      me.name=name
+      if(s.custom&&who!=='jia'&&action.role!==undefined)me.role=text(action.role,25,true)||'项目成员'
       break
+    }
+    case 'publish':
+    case 'unpublish':{
+      const task=v.tasks.find(n=>n.id===action.id)
+      check(s.custom && task,'只能管理自己当前的交接进展')
+      s.progress=(s.progress||[]).filter(e=>e.owner!==who||e.id!==task.id)
+      if(action.type==='publish'){
+        const title=text(action.title,80)
+        check(!s.progress.some(e=>e.owner===who&&e.version===p.version&&e.title===title),'请为不同的交接使用不同的公开标题')
+        s.progress.push({owner:who,id:task.id,title,version:p.version})
+      }
+      break
+    }
+    case 'decline':{
+      check(s.custom&&item?.request&&item.to===who&&!item.declined&&ids.includes(item.owner),'只能回应发给自己的有效请求')
+      check(deliveryInfo(s,item).delivery==='open','已交付或过期的请求无法拒绝')
+      item.declined={reason:text(action.reason??'',150,true)}
+      break
+    }
     case 'answer':
       check((s.custom||['jia','bing'].includes(who)) && !p.rule && p.question && !s.answers[who],'无法作答')
       s.answers[who]=text(action.answer,80)
@@ -201,6 +270,9 @@ export function apply(state,who,action) {
     case 'cancel':
       check(s.needs.some(n=>n.id===action.id && n.owner===who),'只能取消自己的需求')
       s.needs=s.needs.filter(n=>n.id!==action.id)
+      s.items=s.items.filter(i=>!(i.owner===who&&i.request?.task===action.id))
+      s.reviews=s.reviews.filter(r=>!(r.owner===who&&r.id===action.id))
+      if(s.progress)s.progress=s.progress.filter(e=>!(e.owner===who&&e.id===action.id))
       break
     case 'add': {
       const d=action.item
@@ -213,12 +285,17 @@ export function apply(state,who,action) {
       check(meta.content||action.attachment,'需要内容或附件')
       if(action.requestId){
         const task=v.tasks.find(n=>n.id===action.requestId)
-        check(task&&meta.to!=='all'&&meta.kind==='text','请选择接收人和有效需求')
-        meta.request={task:task.id,kind:task.kind,query:task.query}
+        check(task&&ids.includes(meta.to)&&meta.kind==='text'&&!action.attachment&&!action.replyId,'请选择接收人和有效需求')
+        check(meta.version===p.version&&meta.build===p.build,'请核对需求的版本和程序包')
+        const pending=v.items.some(i=>i.owner===who&&i.request?.task===task.id&&i.to===meta.to&&['open','more'].includes(i.delivery))
+        check(!pending,'已经发给这位队友，等待对方回复即可')
+        meta.request={task:task.id,kind:task.kind}
       }
       if(action.replyId){
-        const request=v.items.find(i=>i.id===action.replyId && i.to===who && i.request)
+        // Resolve the link server-side. The recipient never needs the original task ID.
+        const request=s.items.find(i=>i.id===action.replyId&&i.to===who&&i.request&&!i.declined)
         check(request&&meta.to===request.owner&&meta.kind===request.request.kind,'请按请求类型回复给原请求人')
+        check(request.version===meta.version&&request.build===meta.build&&meta.version===p.version&&meta.build===p.build,'交付版本需要与当前请求一致')
         meta.forNeed=request.request.task
         meta.replyId=request.id
       }
@@ -243,6 +320,12 @@ export function apply(state,who,action) {
         else check(item.kind==='script','仅支持直接修改自己的讲解稿')
         item.content=text(action.content,32000)
         item.updated=Date.now()
+      }
+      if(item.kind==='script'){
+        const remaining=new Set(action.type==='remove'?[]:extract(item.content).map(n=>item.id+'|'+n.sourceLine))
+        const obsolete=id=>id?.startsWith(item.id+'|')&&!remaining.has(id)
+        if(s.progress)s.progress=s.progress.filter(e=>!obsolete(e.id))
+        s.items=s.items.filter(i=>!obsolete(i.request?.task))
       }
       s.reviews=s.reviews.filter(r=>r.item!==item.id && (!r.id.startsWith(item.id+'|') ||
         (action.type==='edit' && item.content.includes(r.id.slice(item.id.length+1)))))

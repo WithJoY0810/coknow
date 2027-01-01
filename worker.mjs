@@ -22,6 +22,10 @@ function attachment(action){
   delete action.file
   return buf
 }
+async function workspaceKey(value){
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))
+  return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('')
+}
 export async function handle(req,env,assets){
   const url=new URL(req.url), path=url.pathname
   const owner=req.headers.get('oai-authenticated-user-id')
@@ -33,7 +37,7 @@ export async function handle(req,env,assets){
   if(!owner)return fail(401,'请先登录')
   if(!path.startsWith('/api/'))return fail(404,'页面不存在')
   if(req.method==='POST' && req.headers.get('Origin')!==url.origin)return fail(403,'来源无效')
-  if(path==='/api/config')return respond({real:true,local:!!env.LOCAL,shared:!!env.SHARED,model:!!env.MODEL,display:env.DISPLAY||''})
+  if(path==='/api/config')return respond({real:true,local:!!env.LOCAL,shared:!!env.SHARED,model:!!env.MODEL,display:env.DISPLAY||'',accountKey:await workspaceKey('account/'+owner)})
   const id=req.headers.get('X-Project')||'default'
   if(!/^(?:default|[a-f0-9-]{36})$/.test(id))return fail(404,'无此项目')
   const sql=(q,...args)=>env.DB.prepare(q).bind(...args)
@@ -86,9 +90,17 @@ export async function handle(req,env,assets){
   const who=id==='default'?(req.headers.get('X-Demo-User')||'ding'):
     entry.owner===owner?'jia':doc.access.find(a=>a.account===owner)?.member
   const key=item=>[encodeURIComponent(entry.owner),id,item.id].join('/')
-  const snap=(state,rev)=>({...view(state,who),custom:!!state.custom,revision:rev,
-    invite:who==='jia'&&state.custom&&state.invite?.expires>Date.now()?state.invite:null})
-  const current=snap(doc,revision)
+  async function snap(state,rev){
+    const data={...view(state,who),custom:!!state.custom,
+      invite:who==='jia'&&state.custom&&state.invite?.expires>Date.now()?state.invite:null}
+    // A different member's read-only progress cannot invalidate a pending write.
+    // The viewer's own progress label is already included in tasks. SQL still
+    // checks the full revision to keep concurrent writes atomic.
+    const {me,progress,...visible}=data
+    const token=rev===0?0:await workspaceKey(JSON.stringify([id,visible]))
+    return {...data,revision:token}
+  }
+  const current=await snap(doc,revision)
   if(path.startsWith('/api/file/')&&req.method==='GET'){
     const file=current.items.find(x=>x.id===path.slice(10)&&x.attachment)
     if(!file)return fail(404,'附件不可用')
@@ -102,7 +114,7 @@ export async function handle(req,env,assets){
   const payload=await bodyOf(req)
   const {action}=payload
   if(!action||typeof action!=='object'||action.attachment)return fail(400,'无效请求')
-  if(payload.revision!==revision)return fail(409,'项目已更新，请刷新后确认')
+  if(payload.revision!==current.revision)return fail(409,'项目已更新，请刷新后确认')
   const bytes=action.file?attachment(action):null
   const next=apply(doc,who,action), encoded=JSON.stringify(next)
   if(new TextEncoder().encode(encoded).length>1600000)return fail(413,'单个项目文字量已达上限，请新建项目')
@@ -116,7 +128,7 @@ export async function handle(req,env,assets){
   for(const file of doc.items){
     if(file.attachment&&!next.items.some(x=>x.id===file.id))await env.BUCKET.delete(key(file))
   }
-  return respond(snap(next,revision+1))
+  return respond(await snap(next,revision+1))
 }
 export default {
   async fetch(req,env){

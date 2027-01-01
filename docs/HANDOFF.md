@@ -2,13 +2,15 @@
 
 ## 版本与提交
 
-当前版本 **0.6.3**，工作分支 `feat/product-ui`。基准为 `feat/coknow-workspace` 上的 `693972cbb7a88ffe8a55bc567c98046d94d1010d`。本文件与各阶段实现一起提交，精确的最新提交用 `git log -1 --format="%H %s"` 读取。
+当前版本 **0.6.4**，工作分支 [feat/product-ui](https://github.com/WithJoY0810/coknow/tree/feat/product-ui)。基准为 `feat/coknow-workspace` 上的 `693972cbb7a88ffe8a55bc567c98046d94d1010d`。下表列出各阶段实现。精确的最新提交用 `git log -1 --format="%H %s"` 读取。
 
 | 版本 | 实现提交 |
 |---|---|
 | 0.6.1 | [12ac076](https://github.com/WithJoY0810/coknow/commit/12ac07617b1b3e70648917e99b7b8e40df52353a) · feat(ui): unify workspace and handoff layouts for v0.6.1 |
 | 0.6.2 | [afda05f](https://github.com/WithJoY0810/coknow/commit/afda05f8cb9c5f290bb82f99359e1f88f2f928ac) · feat(ux): guide first handoff and recover failed actions for v0.6.2 |
-| 0.6.3 | HEAD · feat(evidence): explain rule matches and reversible reviews for v0.6.3 |
+| 0.6.2 补测 | [b26b276](https://github.com/WithJoY0810/coknow/commit/b26b2766c79803d03d3eaa71c6ed4e708465235a) · 检查真实保存完成后再筛选 |
+| 0.6.3 | [8190696](https://github.com/WithJoY0810/coknow/commit/81906962f01b8b6689e45606f2e9d8045b7c59eb) · feat(evidence): explain rule matches and reversible reviews for v0.6.3 |
+| 0.6.4 | HEAD · feat(team): coordinate private handoffs and opt-in progress for v0.6.4 |
 
 ## 已实现与修改范围
 
@@ -17,6 +19,7 @@
 - 0.6.1 更新 `public/app.js`、`public/art.js`、`public/mark.svg`、`public/index.html`、`public/style.css` 的入口、导航、交接台与响应式设计。修正 `server.mjs` 和 `local.mjs` 的显式关闭流程。新增 `test/lifecycle.test.mjs` 和 `e2e/layout.spec.mjs`。
 - 0.6.2 修改 `public/app.js` 与 `public/style.css`，新增 `e2e/local-app.mjs` 和 `e2e/onboarding.spec.mjs`，覆盖首用、邀请、附件和异常恢复。
 - 0.6.3 修改 `src/flow.mjs`、`public/app.js`、`public/files.js`、`public/style.css`，新增 `public/evidence.js`、`test/evidence.test.mjs`、`e2e/evidence.spec.mjs`。同步 `build.mjs`、`local.mjs`、`server.mjs` 的静态资源清单。
+- 0.6.4 在 `public/app.js`、`public/style.css` 完成团队进展、成员分工、定向交付、拒绝和补交。`src/flow.mjs`、`worker.mjs` 实现成员可见范围、进展授权和并发保护。新增 `test/collaboration.test.mjs`、`e2e/collaboration.spec.mjs`，补充 `test/workspaces.test.mjs` 和 `README.md`。
 - 各阶段同步 `package.json`、`package-lock.json` 的版本和 `docs/DEVELOPMENT.md`、`docs/CHANGELOG.md`、本文件。各次精确文件列表可用 `git show --stat <提交号>` 查看。
 
 ## 当前架构
@@ -24,6 +27,7 @@
 1. `public/app.js` 通过模板和事件委托渲染原生 JS 单页应用。文件解析在 `public/files.js` 与 `public/word.js`，视觉资源在 `public/art.js`、`public/guide-art.js` 和 SVG。静态白名单由本机、旧版服务与 `build.mjs` 分别维护。
 2. `node server.mjs` 默认走 `local.mjs` 的账号、会话、SQLite 和附件实现，调用 `worker.mjs` 共享项目接口。托管版使用可信身份网关、D1 和 R2。旧版 `--demo` 和 `--team` 保留独立身份及数据目录。
 3. `src/flow.mjs` 负责可见范围、规则、候选、需求、验收与状态变更。浏览器按约 5.5 秒轮询，编辑时抑制覆盖。模型为可选的本机 Ollama 摘录，默认关闭。
+4. 对外返回前先裁剪成员可见资料，再计算候选和问题。团队进展按公开用途单独计算。接口 `revision` 是不透明标识，客户端原样回传。只读进度更新不触发写入冲突，数据库仍执行完整版本检查。原有项目无需新增数据库表。
 
 ## 验证与后续
 
@@ -34,7 +38,8 @@
 | 0.6.1 | 23/23 | 7/7 | 通过 |
 | 0.6.2 | 23/23 | 10/10 | 通过 |
 | 0.6.3 | 28/28 | 14/14 | 通过 |
+| 0.6.4 | 35/35 | 20/20 | 通过 |
 
-**待解决**　未在本机运行真实 Ollama。接口测试只验证交互与授权。规则只支持特定明确句式，未解析图片或视频内容。
+**待解决**　未在本机运行真实 Ollama。接口替身只验证授权、失败处理和候选编辑。规则覆盖有限的明确句式，图片和视频须由人验看。未在真实托管网关或手机实机上验收。撤回无法删除对方已下载的副本。
 
-**建议下一步**　在 0.6.4 做多账号定向交接、进展和可见性回归。
+**建议下一步**　让三位未参与开发的同学按 [README 的三人试用流程](../README.md#三人试用) 各自完成一次交接，记录首次交付用时、是否误选范围、是否分得清已收到与已确认。再根据试用反馈选择下一处改动。切换到托管环境前用独立测试项目核对身份网关、数据库和附件权限。
