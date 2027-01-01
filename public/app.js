@@ -8,10 +8,12 @@ const brand=()=>`<div class="brand">${logo}<b>同知</b><small>CoKnow</small></d
 const btn=(label,act,style='',symbol='',data='')=>`<button type="button" data-act="${act}" data-key="${esc(data)}" class="${style}">${symbol?icon(symbol):''}${esc(label)}</button>`
 const kinds={text:'文字资料',script:'讲解稿',test:'测试记录',image:'截图',video:'录屏',note:'个人 AI 摘录'}
 const status={ready:'待确认',waiting:'缺材料',received:'已收到',accepted:'已确认',rejected:'待补充',recheck:'需复查'}
-const links={home:'交接台',folder:'项目资料',ai:'个人 AI',settings:'项目设置'}
+const links={home:'交接台',folder:'项目资料',team:'团队进展',ai:'个人 AI',settings:'项目设置'}
+const teamSpace=()=>config.real&&s.custom
 const member=id=>s.members.find(m=>m.id===id)
 const user=id=>esc(member(id)?.name||'团队')
-const avatar=id=>s.custom?`<span class="av letter" aria-hidden="true">${esc((member(id)?.name||'我').slice(0,1))}</span>`:av(['ding','yi','jia','bing'].indexOf(id),34).replace(/aria-label="[^"]*"/,'aria-hidden="true"')
+const memberTint=id=>Array.from(id).reduce((a,c)=>a+c.codePointAt(0),0)%5
+const avatar=id=>s.custom?`<span class="av letter tint-${memberTint(id)}" aria-hidden="true">${esc(Array.from(member(id)?.name||'我')[0])}</span>`:av(['ding','yi','jia','bing'].indexOf(id),34).replace(/aria-label="[^"]*"/,'aria-hidden="true"')
 const ver=i=>[i.version,i.build?'#'+i.build:''].map(esc).join(' ')
 const tag=i=>`<span class="fileicon ${i}">${icon(i,21)}</span>`
 const opt=(o,v)=>Object.entries(o).map(([k,n])=>`<option value="${esc(k)}" ${k===v?'selected':''}>${esc(n)}</option>`).join('')
@@ -131,6 +133,9 @@ async function change(action,msg='',goto=page){
     paint()
     if(['add','edit','review'].includes(action.type))window.scrollTo(0,0)
     if(msg) notice(msg)
+  } catch(e){
+    if(config.real&&e.status===404)await lobby()
+    throw e
   } finally {busy=false}
 }
 function showLogin(){
@@ -146,7 +151,17 @@ async function load(reset=false){
     throw err
   })
   if(request!==epoch)return
-  if(!reset && s?.revision===data.revision) return
+  if(!reset&&stale)return
+  if(!reset&&s?.revision===data.revision){
+    // Refresh the read-only overview without displacing drafts, focus or a dialog.
+    if(teamSpace()&&JSON.stringify(s.progress)!==JSON.stringify(data.progress)){
+      s.progress=data.progress
+      const board=app.querySelector('.team-progress'),summary=app.querySelector('.team-link p')
+      if(board)board.outerHTML=progressPanel()
+      if(summary)summary.textContent=progressSummary()
+    }
+    return
+  }
   if(!reset && (modal.open||page==='ai'||page==='settings'||document.activeElement.matches('input,textarea,select'))){
     stale=true
     if(!modal.open)warn(Error('项目有更新，查看最新状态会保留正在编辑的内容'))
@@ -214,9 +229,10 @@ async function reconcile(){
 }
 const activeMembers=()=>s.members.filter(m=>!m.left)
 const hasPeers=()=>activeMembers().length>1
-const scope=i=>i.to==='private'?'仅自己':i.to==='all'?'项目全员':'定向给 '+user(i.to)
+const scope=i=>i.to==='private'?'仅自己':i.to==='all'?'项目全员':i.to===s.me?'仅发给你':'定向给 '+user(i.to)
 const ranges=()=>({...s.custom?{private:'仅自己'}:{},all:'全体项目成员',...recipients()})
-const identity=()=>config.display||localStorage.getItem('ck:nick')||''
+const localKey=kind=>'ck:'+kind+':'+(config.accountKey||'demo')
+const identity=()=>sessionStorage.getItem(localKey('nick'))||config.display||''
 function entry(body){
   return `<main class="entry">
     <section class="welcome">
@@ -247,9 +263,9 @@ async function lobby(){
   let projects
   try{projects=await api('/api/projects')}
   catch(e){if(e.status!==401&&!$('.gate'))unavailable(e);throw e}
-  const latest=projects.findIndex(p=>p.id===localStorage.getItem('ck:recent'))
+  const latest=projects.findIndex(p=>p.id===localStorage.getItem(localKey('recent')))
   if(latest>0)projects.unshift(projects.splice(latest,1)[0])
-  localStorage.removeItem('ck:active')
+  localStorage.removeItem(localKey('active'))
   const first=projects.length===0
   const projectList=projects.map(p=>`<button data-act="choose" data-key="${esc(p.id)}">
     <span class="tile">${I('cube',22)}</span><span class="grow"><strong>${esc(p.name)}</strong>
@@ -285,9 +301,9 @@ function joinProject(code=''){
     '<small>加入后能看到共享资料和发给你的内容。仅自己可见的资料会保留在各自账户。</small>'+foot('确认加入'),'join')
 }
 function manage(){
-  const leader=s.me==='jia'
+  const leader=teamSpace()&&s.me==='jia'
   popup('项目成员',`<div>${activeMembers().map(m=>`<div class="person">${avatar(m.id)} <span>${esc(m.name)}${m.id===s.me?'（我）':''}</span><small>${esc(m.role)}</small>${leader&&m.id!=='jia'?btn('移除','kickcheck','plain','',m.id):''}</div>`).join('')}</div>
-  ${leader?btn('邀请成员','invite','primary','link'):'<small>项目负责人可以邀请新成员。</small>'}`)
+  ${leader?btn('邀请成员','invite','primary','link'):teamSpace()?'<small>项目负责人可以邀请新成员。</small>':'<small>旧版示例不支持真实邀请，请使用账号工作空间。</small>'}`)
 }
 function invitePanel(){
   const active=s.invite&&s.invite.expires>Date.now()
@@ -299,9 +315,82 @@ function invitePanel(){
       <footer>${btn('撤销邀请','abortinvite','plain')}${btn('复制邀请码','copycode','outline')}${btn('复制邀请链接','copyurl','primary')}</footer>`:
       btn('生成邀请码','makeinvite','primary','link')}`)
 }
-function requests(){
-  const rows=s.items.filter(i=>i.request&&i.to===s.me&&!member(i.owner)?.left&&!s.items.some(x=>x.replyId===i.id))
-  return rows.length?`<section class="panel inbox"><h2>队友需要的资料</h2>${rows.map(i=>`<div class="sent"><small>${user(i.owner)} · ${ver(i)}</small><p>${esc(i.content)}</p>${btn('回复并交付','reply','outline','',i.id)}</div>`).join('')}</section>`:''
+function progressSummary(){
+  return s.progress.length?s.progress.filter(e=>e.status==='accepted').length+' / '+s.progress.length+' 项公开交接已确认':
+    '还没有公开的交接。共享标题和状态，让队友知道进度。'
+}
+function progressPanel(){
+  const list=s.progress
+  const done=list.filter(e=>e.status==='accepted').length
+  const states={waiting:'等材料',review:'待验收',accepted:'已确认'}
+  return `<section class="team-progress">
+    <div class="spread"><h2>已共享的交接</h2><span class="build">${ver(s.project)}</span></div>
+    ${list.length?`<div class="progress-head"><strong>${done} / ${list.length} 已确认</strong>
+      <progress aria-label="已共享交接中的确认数" value="${done}" max="${list.length}"></progress></div>
+      ${list.map(e=>`<div class="progress-row">${avatar(e.owner)}
+        <div class="grow"><strong>${esc(e.title)}</strong><small>${user(e.owner)} · ${esc(member(e.owner).role)}</small></div>
+        <span class="status ${e.status}">${states[e.status]}</span>
+        ${e.owner===s.me?btn('管理','progress-edit','plain','',s.tasks.findIndex(n=>n.sharedAs===e.title)):''}</div>`).join('')}`:
+      '<p class="empty">还没有公开的交接。成员可在交接台为自己的需求选择「共享进展」。</p>'}
+    <small class="privacy-line">${I('lock',15)} 只统计主动共享的交接。原件和备注仍按原权限可见。</small>
+  </section>`
+}
+function teamPage(){
+  const publicItems=s.items.filter(i=>i.to==='all'&&!i.personal&&!i.request&&i.version===s.project.version)
+  return title('了解队友负责什么，哪些材料已经可以用。')+`<div class="grid team-page">
+    ${progressPanel()}
+    <section class="panel team-library"><div class="spread"><h2>本版全员资料 <small>${publicItems.length} 份</small></h2>
+      ${btn('查看资料库','nav','plain','folder','folder')}</div>
+      ${publicItems.slice(-5).reverse().map(fileRow).join('')||'<p>还没有全员可见的资料。定向分享不会显示在这里。</p>'}</section>
+    <section class="panel rail team-directory">
+      <div class="spread"><h2>项目成员 <small>${activeMembers().length} 人</small></h2>${btn('管理成员','members','plain','team')}</div>
+      ${activeMembers().map(m=>`<div class="member-row">${avatar(m.id)}
+        <div class="grow"><strong>${esc(m.name)}${m.id===s.me?'（我）':''}</strong>
+          <small>${esc(m.role)}</small></div>
+        ${m.id===s.me?btn('编辑资料','nav','plain','','settings'):
+          `<button type="button" class="plain" data-act="direct-add" data-key="${esc(m.id)}" aria-label="发给${esc(m.name)}">${I('link',16)} 发资料</button>`}</div>`).join('')}
+      ${s.me==='jia'?btn('邀请成员','invite','outline','plus'):''}
+    </section>
+  </div>`
+}
+function progressEditor(n){
+  popup('共享交接进展',`<p>仅发布下方标题、你的名字和交接状态。整个项目都能看到，包括之后加入的队友。</p>
+    ${field('公开标题','title',n.sharedAs||'','用不含私人信息的标题，如「答辩配图」')}
+    <small>状态随这项交接变化。不会公开匹配关键词、原文、文件和备注。停止共享后将从团队进展移除。</small>
+    <input type="hidden" name="id" value="${esc(n.id)}">
+    ${foot(n.sharedAs?'保存公开标题':'确认共享进展',n.sharedAs?btn('停止共享','unpublish','plain','undo',s.tasks.indexOf(n)):btn('取消','close'))}`,'publish')
+  modal.querySelector('[name=title]').maxLength=80
+}
+const awaitingReply=i=>i.delivery==='open'||i.delivery==='more'
+const incoming=()=>s.items.filter(i=>i.to===s.me&&awaitingReply(i))
+const sentFor=n=>s.items.filter(i=>i.owner===s.me&&i.request?.task===n.id&&i.delivery!=='closed')
+function deliveryInfo(i){
+  if(!i.request)return ''
+  const states={open:'等待回复',more:'已请求补充',delivered:'已交付',closed:'版本或成员已变化，请求已结束',declined:'暂时无法提供'}
+  return `<small>${states[i.delivery]}${i.declined?.reason?' · '+esc(i.declined.reason):''}</small>`
+}
+function replyActions(i,primary=false){
+  if(i.to!==s.me||!awaitingReply(i))return ''
+  const buttons=btn(i.delivery==='more'?'补交资料':'回复并交付','reply',primary?'primary':'outline','',i.id)
+    +(i.delivery==='open'&&s.custom?btn('暂时无法提供','decline','plain','',i.id):'')
+  return primary?buttons:`<div class="actions">${buttons}</div>`
+}
+function requestedText(i){
+  return i.supplement?'补充要求 · '+esc(i.supplement):esc(i.content)
+}
+function requests(featured){
+  const rows=incoming().filter(i=>i!==featured)
+  return rows.length?`<section class="panel inbox"><h2>队友需要的资料</h2>${rows.map(i=>`<div class="sent">
+    <small>${user(i.owner)} · ${kinds[i.request.kind]} · ${ver(i)}</small><p>${requestedText(i)}</p>
+    ${replyActions(i)}</div>`).join('')}</section>`:''
+}
+function handoffSource(n){
+  if(n.candidate)return avatar(n.candidate.owner)+user(n.candidate.owner)+' · '+ver(n.candidate)
+  const sent=sentFor(n),waiting=sent.filter(awaitingReply)
+  if(waiting.length)return I('clock',15)+' 等待 '+waiting.map(i=>user(i.to)).join('、')+' 回复'
+  const last=sent.at(-1)
+  if(last?.declined)return user(last.to)+' 暂时无法提供'
+  return I('clock',15)+' 等待匹配'+kinds[n.kind]
 }
 function visibility(i){
   popup('调整可见范围',`<div class="quote">${esc(i.title)}</div><input type="hidden" name="id" value="${i.id}">${select('谁可以查看','to',ranges(),i.to)}<small>全体成员包含之后加入的队友。已经下载的副本无法收回。</small>${foot('保存范围')}`,'visibility')
@@ -333,7 +422,7 @@ function paint(){
     ${brand()}
     <div class="space-name">${config.real?btn('工作空间','lobby','plain','home'):'<span>工作空间</span>'}${s.demo||config.real?actIcon('plus','new','新建项目'):''}</div>
     ${project}
-    <nav aria-label="项目导航">${Object.entries(links).map(([key,label])=>`<button type="button" data-act="nav" data-key="${key}" ${page===key?'aria-current="page"':''}>${icon(key==='home'?'inbox':key)}${label}</button>`).join('')}</nav>
+    <nav aria-label="项目导航">${Object.entries(links).filter(([key])=>key!=='team'||teamSpace()).map(([key,label])=>`<button type="button" data-act="nav" data-key="${key}" ${page===key?'aria-current="page"':''}>${icon(key==='home'?'inbox':key)}${label}</button>`).join('')}</nav>
     <div class="quick"><div class="space-name"><span>最近资料</span></div>
       ${quick.map(i=>`<button data-act="file" data-key="${esc(i.id)}">${icon(i.kind,17)}<span>${esc(i.title)}</span></button>`).join('')||'<small>添加的资料会出现在这里</small>'}
     </div>
@@ -345,11 +434,11 @@ function paint(){
     </div></aside>
     <div class="main"><header><div class="crumb"><span>${esc(p.name)}</span> ${I('right',15)} <b>${links[page]}</b></div>
       <div class="actions"><button class="plain finder" data-act="find" aria-label="全局搜索">${I('search',18)}<span>搜索资料</span><kbd>Ctrl K</kbd></button>
-        ${s.custom&&s.me==='jia'?btn('邀请队友','invite','outline invite-btn','link'):''}<button class="faces" data-act="members" aria-label="查看成员">${activeMembers().slice(0,4).map(m=>avatar(m.id)).join('')}</button>
+        ${teamSpace()&&s.me==='jia'?btn('邀请队友','invite','outline invite-btn','link'):''}<button class="faces" data-act="members" aria-label="查看成员">${activeMembers().slice(0,4).map(m=>avatar(m.id)).join('')}</button>
         <button class="plain" title="刷新项目" aria-label="刷新项目" data-act="refresh">${icon('sync',18)}</button>
         ${btn('添加资料','add',page==='home'&&s.custom&&!s.tasks.length&&!s.items.length?'outline':'primary','plus')}
       </div></header>
-      <main><div id="page-error" role="alert"></div>${({home:dashboard,folder:library,ai:privateAI,settings})[page]()}</main>
+      <main><div id="page-error" role="alert"></div>${({home:dashboard,folder:library,team:teamPage,ai:privateAI,settings})[page]()}</main>
     </div></div>`
 }
 function title(sub,side=''){
@@ -358,15 +447,16 @@ function title(sub,side=''){
 function recommendation(){
   const pending=s.tasks.filter(n=>n.status!=='accepted')
   if(s.custom){
-    const req=s.items.find(i=>i.request&&i.to===s.me&&!member(i.owner)?.left&&!s.items.some(x=>x.replyId===i.id))
-    if(req)return [user(req.owner)+' 需要你提供'+kinds[req.request.kind],esc(req.content),btn('查看并回复','reply','primary','',req.id)]
+    const req=incoming()[0]
+    if(req&&!s.conflicts.length&&!s.discussion)return [user(req.owner)+(req.delivery==='more'?' 希望你补充':' 需要你提供')+kinds[req.request.kind],
+      requestedText(req),replyActions(req,true),req]
     if(!s.items.length&&!pending.length)return ['从你手上的工作开始',
       '已经有讲解稿或文件？添加后默认只有你能看到。还在等队友的资料？先写下需要什么。',
       btn('添加第一份资料','add','primary','plus')+btn('新增需求','need','outline','inbox')]
     if(pending.length&&!pending.some(n=>n.candidate)&&!hasPeers()&&!s.conflicts.length)
       return ['还缺一份'+kinds[pending[0].kind],esc(pending[0].title)+' 需要「'+esc(pending[0].query)+'」。可以自己添加，也可以邀请队友一起完成。',btn('补充材料','supply','primary','',s.tasks.indexOf(pending[0]))]
   }
-  const c=s.conflicts[0], i=s.tasks.findIndex(n=>n.candidate&&n.status!=='accepted')
+  const c=s.conflicts[0], i=s.tasks.findIndex(n=>n.candidate&&!['accepted','rejected'].includes(n.status))
   if(c) {
     if(c.kind==='test')return ['测试结果和规则对不上','同一版本的实测记录与名额规则不一致。先核对原始记录。',btn('查看实测记录','file','primary','',c.item.id)]
     if(!canEditConflict(c))return [esc(conflictName(c)),
@@ -382,12 +472,20 @@ function recommendation(){
     btn('查看两种说法','why','primary','info')]
   if(i>=0){
     const n=s.tasks[i]
+    if(n.status==='recheck')return ['交付条件有更新','请重新核对「'+esc(n.title)+'」使用的材料。',btn('重新核对','review','primary','',i)]
     return [n.status==='received'?'你收到了材料，还需要验看':'有一份'+kinds[n.kind]+'等你确认',
       user(n.candidate.owner)+' 的「'+esc(n.candidate.title)+'」匹配了「'+esc(n.title)+'」。请确认内容够不够用。',
       btn('查看匹配材料','review','primary','',i)]
   }
   if(pending.length){
-    const n=pending[0]
+    const n=pending.find(t=>!sentFor(t).some(awaitingReply))||pending[0]
+    const sent=sentFor(n),open=sent.find(awaitingReply),last=sent.at(-1)
+    if(open)return [open.delivery==='more'?'等队友补交材料':'请求已发给 '+user(open.to),
+      '「'+esc(n.title)+'」等待回复，材料送达后会在这里显示。',btn('查看已发请求','file','primary','',open.id)]
+    if(last?.declined)return [user(last.to)+' 暂时无法提供材料',esc(last.declined.reason||'可以联系其他队友，或自己补充资料。'),
+      btn('调整请求','detail','primary','',s.tasks.indexOf(n))]
+    if(n.status==='rejected')return ['还有材料需要补充','「'+esc(n.title)+'」暂时不够用。可再发一条请求，也可以自己补充。',
+      btn('查看需求详情','detail','primary','',s.tasks.indexOf(n))]
     return [s.canStart?'开场可以先录':'还有 '+pending.length+' 项材料待补充',
       '「'+esc(n.title)+'」还缺'+esc(n.query)+kinds[n.kind]+'。可以把具体要求发给队友。',
       btn('预览材料请求','detail','primary','',s.tasks.indexOf(n))]
@@ -415,22 +513,23 @@ function dashboard(){
   const waiting=pending.some(n=>n.kind==='video'&&!n.candidate)
   const question=!p.rule&&p.question&&(s.custom||['jia','bing'].includes(s.me))
   const attention=s.conflicts.length||s.discussion
-  const [head,sub,cta]=recommendation()
+  const [head,sub,cta,featured]=recommendation()
   const done=s.tasks.length-pending.length
   const first=s.custom&&!s.items.length&&!s.tasks.length
   const shots=s.demo&&!s.custom&&waiting&&s.me==='ding'
   return `<div class="spread intro">
     <div class="greeting"><h1>交接台</h1><span>${esc(p.goal||p.name)}</span></div>
     <span class="build">${ver(p)} <i></i> ${s.demo?'示例项目':s.custom?activeMembers().length+' 人协作':'小组项目'}</span></div>
-  <section class="focus ${attention?'attention':''}" aria-label="当前建议">
+  <section class="focus ${attention?'attention':featured?'inbox':''}" aria-label="当前建议">
     <div class="lead">
-      <div class="eyeline">${attention?I('alert',16)+' 规则检测 · 需要你核对':I('flag',16)+' 下一步'}</div>
+      <div class="eyeline">${featured?I('link',16)+' 定向请求 · '+ver(featured)+btn('查看原请求','file','plain','',featured.id):
+        attention?I('alert',16)+' 规则检测 · 需要你核对':I('flag',16)+' 下一步'}</div>
       <h2>${head}</h2><p>${sub}</p>
-      <div class="actions">${cta}${first?'':btn('查看依据','why','explain','info')}</div>
+      <div class="actions">${cta}${first||featured?'':btn('查看依据','why','explain','info')}</div>
     </div>
     <img class="handoff-art" src="/art.svg" alt="">
   </section>
-  <div class="grid board"><div class="stack">${requests()}
+  <div class="grid board"><div class="stack">${requests(featured)}
     ${first?`<section class="first-guide"><h2>材料会怎样交到你手里？</h2>
       <ol>
         <li><strong>你留下用途</strong><p>在讲解稿里写“答辩 PPT 需要登录截图”，或新增一条需求。</p></li>
@@ -440,9 +539,12 @@ function dashboard(){
       <div class="spread"><h2>我的交接 <small>${done} / ${s.tasks.length} 已确认</small></h2>${btn('新增需求','need','plain','plus')}</div>
       <div class="seg">${[['all','全部'],['open','待处理'],['done','已确认']].map(([k,l])=>`<button data-act="filter" data-key="${k}" aria-pressed="${filter===k}">${l}</button>`).join('')}</div>
       ${s.tasks.map((n,i)=>filter==='all'||(filter==='done')===(n.status==='accepted')?`<div class="task">
-        <div class="line">${tag(n.kind)}<div class="grow"><strong>${esc(n.title)}</strong><small>${esc(n.query)}${kinds[n.kind]}</small></div><span class="status ${n.status}">${status[n.status]}</span></div>
-        <div class="taskfoot"><span>${n.candidate?avatar(n.candidate.owner)+user(n.candidate.owner)+' · '+ver(n.candidate):I('clock',15)+' 等待匹配'+kinds[n.kind]}</span>
+        <div class="line">${tag(n.kind)}<div class="grow"><strong>${esc(n.title)}</strong><small>${kinds[n.kind]} · ${esc(n.query)}</small></div><span class="status ${n.status}">${status[n.status]}</span></div>
+        <div class="taskfoot"><span>${handoffSource(n)}</span>
         ${n.candidate?btn(n.status==='accepted'?'查看确认':'核对'+kinds[n.kind],'review','outline','',i):btn('查看需求','detail','outline','',i)}</div>
+        ${teamSpace()?`<div class="task-options">${btn(n.sharedAs?'管理共享':'共享进展','progress-edit','plain',n.sharedAs?'team':'lock',i)}
+          ${n.sharedAs?`<small>公开标题 · ${esc(n.sharedAs)}</small>`:''}
+          ${n.candidate&&n.status!=='accepted'?btn('管理需求','detail','plain','',i):''}</div>`:''}
         </div>`:'').join('')||'<p class="empty">'+(s.tasks.length?'这个分类暂时没有交接项':'导入讲解稿或新增一条需求，开始匹配材料。')+'</p>'}
       ${shots&&filter!=='done'?`<div class="demo-line"><span>示例操作</span>${btn('模拟录屏到达','sample','plain','play')}</div>`:''}
     </section>`}
@@ -451,9 +553,13 @@ function dashboard(){
     ${question?questionBox():''}
     ${s.demo&&!s.custom?'<section class="panel"><h2>最后一个名额给谁？</h2><p>甲先提交，管理员却先审核乙。换一种占位规则，结果会改变吗？</p>'+btn('试一试两种规则','example','outline')+'</section>':''}
     </div><div class="stack rail">
-    ${first?`<section class="panel team-start"><h2>${hasPeers()?'和队友一起交接':'准备好邀请队友了？'}</h2>
+    ${first&&teamSpace()?`<section class="panel team-start"><h2>${hasPeers()?'和队友一起交接':'准备好邀请队友了？'}</h2>
       <p>${hasPeers()?'可以指定一位队友接收资料。':'可以先自己试用，再生成一次性邀请码。邀请前不需要公开个人资料。'}</p>
       ${btn(hasPeers()?'查看项目成员':'邀请成员',hasPeers()?'members':'invite','outline','team')}</section>`:`<section class="panel worklog"><div class="spread"><h2>自动核对</h2>${btn('查看明细','why','plain','info')}</div><small class="engine">规则检测 · 不调用模型</small>${historyRows()}</section>`}
+    ${teamSpace()&&!first?`<section class="panel team-link">
+      <div class="spread"><h2>团队共享进展</h2>${btn('查看团队','nav','plain','team','team')}</div>
+      <p>${progressSummary()}</p>
+    </section>`:''}
     <section class="panel conditions"><div class="spread"><h2>交付条件</h2>${btn('查看设置','nav','plain','','settings')}</div>
       <small>${ver(p)}${p.split?' · 允许分段录制':''}</small>
       <p>${esc(p.rule||'负责人可在项目设置中填写需要核对的规则。')}</p>
@@ -562,7 +668,9 @@ function settings(){
     ${s.me==='jia'&&!p.rule&&!p.question?btn('填入名额例题','fill-question','plain'):''}
     <label class="inline"><input type="checkbox" name="split" ${p.split?'checked':''}>允许分段录制</label>
     </fieldset>${s.me==='jia'?submit('保存项目设置'):'<small>仅项目负责人可以变更条件。</small>'}</form></section>
-    <div class="stack"><section class="panel"><h2>我的资料</h2><form data-do="profile">${field('显示名称','name',member(s.me).name)}${submit('更新名称','outline')}</form></section>
+    <div class="stack"><section class="panel"><h2>我的资料</h2><form data-do="profile">${field('显示名称','name',member(s.me).name)}
+      ${teamSpace()&&s.me!=='jia'?field('负责内容','role',member(s.me).role,'例如，演示视频',true):''}
+      ${submit(teamSpace()?'保存我的资料':'更新名称','outline')}</form></section>
     <section class="panel"><div class="spread"><h2>项目成员</h2>${s.custom?btn('管理成员','members','plain'):''}</div>${activeMembers().map(m=>`<div class="person">${avatar(m.id)} ${esc(m.name)}<small>${esc(m.role)}</small></div>`).join('')}</section>
     <section class="panel"><h2>判断范围</h2><p>文字匹配根据标题、版本、程序包和关键词给出候选。对照同版本同程序包的文字、讲解稿和测试记录。个人 AI 摘录仅作为建议。图片、视频和 PDF 由人验看。</p></section></div></div>`
 }
@@ -574,11 +682,11 @@ function updateScope(form){
     to==='private'?I('lock',15)+' 仅你可见。保存后可以更改共享范围。':
     I('link',15)+' 仅你和'+esc(target?.name)+'可见。'
 }
-function addPopup(reply=null,task=null){
+function addPopup(reply=null,task=null,recipient=null){
   shareInput=null
-  const p=s.project,visibleTo=reply?.owner||(s.custom?'private':'all')
+  const p=s.project,visibleTo=reply?.owner||recipient||(s.custom?'private':'all')
   const choices=reply?{[reply.request.kind]:kinds[reply.request.kind]}:Object.fromEntries(Object.entries(kinds).filter(([k])=>k!=='note'))
-  popup(reply?'回复并交付':'添加资料',`${reply?`<input type="hidden" name="replyId" value="${esc(reply.id)}"><p class="quote">回复给 ${user(reply.owner)} · ${esc(reply.content)}</p>`:''}
+  popup(reply?'回复并交付':recipient?'发资料给 '+member(recipient).name:'添加资料',`${reply?`<input type="hidden" name="replyId" value="${esc(reply.id)}"><p class="quote">回复给 ${user(reply.owner)} · ${esc(reply.content)}${reply.supplement?`<small>${requestedText(reply)}</small>`:''}</p>`:''}
     <label class="upload">
       ${I('folder',23)}<span><b>选取文件</b>，或拖到这里 <small>也可以直接填写下方文字</small></span>
       <input type="file" id="upload" aria-label="选取文件" accept=".txt,.md,.docx,.png,.jpg,.jpeg,.webp,.mp4,.webm,.pdf,.pptx,.xlsx,.csv,.zip">
@@ -590,8 +698,10 @@ function addPopup(reply=null,task=null){
       ${select('共享范围','to',reply?{[reply.owner]:member(reply.owner).name}:ranges(),visibleTo)}</div>
     <small class="scope-hint"></small>
     ${area('正文或说明','content','','讲解稿中可写「答辩 PPT 需要待审核页面截图。」',true)}
-    <details class="more"><summary>版本与程序包 <small>${ver(p)} · 可修改</small></summary>
-      <div class="two">${field('版本','version',p.version)}${field('程序包编号','build',p.build,'可空',true)}</div></details>
+    ${reply?`<small>按请求版本交付 · ${ver(reply)}</small><input type="hidden" name="version" value="${esc(reply.version)}">
+      <input type="hidden" name="build" value="${esc(reply.build)}">`:
+      `<details class="more"><summary>版本与程序包 <small>${ver(p)} · 可修改</small></summary>
+      <div class="two">${field('版本','version',p.version)}${field('程序包编号','build',p.build,'可空',true)}</div></details>`}
     ${foot(reply?'提交给请求人':s.custom?'保存资料':'分享给项目')}`,'add')
   const form=modal.querySelector('form')
   form.elements.title.maxLength=160
@@ -610,13 +720,22 @@ function addPopup(reply=null,task=null){
   }
 }
 function taskPopup(n){
-  if(!hasPeers())return popup('材料需求',`<p>${esc(n.title)} · ${esc(n.query)}${kinds[n.kind]}</p>${taskEvidence(n)}${btn('补充材料','supply','primary','plus',s.tasks.indexOf(n))}${btn('邀请成员','invite','outline')}${n.origin?btn('修改讲解稿','script','plain','',n.origin):btn('取消这项需求','cancel-need','plain','',n.id)}`)
+  const sent=sentFor(n)
+  const targets=recipients()
+  for(const i of sent.filter(awaitingReply))delete targets[i.to]
+  const canSend=Object.keys(targets).length>0
+  const edit=n.origin?btn('修改讲解稿','script','plain','',n.origin):btn('取消这项需求','cancel-need','plain','',n.id)
+  const supply=btn('补充材料','supply','outline','plus',s.tasks.indexOf(n))
+  const choices=teamSpace()?{'':'选择一位队友',...targets}:targets
+  const initial=teamSpace()?'':s.me==='yi'?'bing':'yi'
   popup(n.title,`<section class="quote">${esc(n.sourceLine||n.query)}<small>${ver(n)} · ${n.origin?'从你的讲解稿提取':'你添加的需求'}</small></section>
     ${taskEvidence(n)}
-    ${select('接收人','to',recipients(),s.me==='yi'?'bing':'yi')}
-    ${area('将发出的内容','content','为了'+n.title+'，请补充'+n.query+kinds[n.kind]+'。')}
-    <input name="requestId" type="hidden" value="${esc(n.id)}"><input name="purpose" type="hidden" value="${esc(n.title)}">
-    ${foot('确认发送',n.origin?btn('修改讲解稿','script','plain','',n.origin):btn('取消这项需求','cancel-need','plain','',n.id))}`,'request')
+    ${sent.map(i=>`<div class="spread"><div>${user(i.to)}${deliveryInfo(i)}</div>${btn('查看请求','file','plain','',i.id)}</div>`).join('')}
+    ${canSend?`${select('接收人','to',choices,initial)}
+      ${area('将发出的内容','content','请补充'+n.query+kinds[n.kind]+'。')}
+      <small>仅向所选队友发送上方文字、你的名字、所需类型和版本。不会附带原稿或私人备注。</small>
+      <input name="requestId" type="hidden" value="${esc(n.id)}"><input name="purpose" type="hidden" value="补充${kinds[n.kind]}">
+      ${foot('确认发送',edit+supply)}`:`<footer>${edit}${supply}${!hasPeers()&&teamSpace()?btn('邀请成员','invite','primary'):''}</footer>`}`,canSend?'request':'')
 }
 async function previewFile(i){
   if(!i.attachment)return
@@ -644,18 +763,18 @@ function display(i){
 async function filePopup(i,n){
   if(n) {
     const previous=n.previous?.item===i.id?n.previous:null
-    popup('核对'+kinds[n.kind],`<p>${esc(n.title)} · ${esc(n.query)}${kinds[n.kind]}</p><h3>${esc(i.title)}</h3>${display(i)}${taskEvidence(n)}
+    popup('核对'+kinds[n.kind],`<p>${esc(n.title)} · 关键词「${esc(n.query)}」</p><h3>${esc(i.title)}</h3>${display(i)}${taskEvidence(n)}
       ${n.status==='recheck'?'<p class="warning">之前确认过此材料，相关规则已变。请重新核对用途。</p>':''}
       ${previous?`<div class="last-review"><div class="grow"><strong>上次判断 · ${status[previous.result]}</strong>
         <small>${esc(previous.reason)} ${previous.notify?'已发给分享人。撤销不能收回已读内容。':'仅自己可见'}</small></div>
         ${btn('撤销本次判断','undo-review','plain','undo',s.tasks.indexOf(n))}</div>`:''}
       <small>请实际验看后再确认。此选择只对这个用途有效。</small>
-      ${field('核对备注','reason',previous?.reason||'','例如，还缺审核通过的画面',true)}
+      ${field('核对备注','reason','','例如，还缺审核通过的画面',true)}
       ${i.owner!==s.me?`<label class="inline"><input type="checkbox" name="notify">将本次判断和备注发给分享人（${user(i.owner)}）</label>`:''}
       <footer>${btn('需要补充','decision','plain','','rejected')}${n.status==='accepted'?'':btn('仅标为收到','decision','outline','','received')}${btn('确认够用','decision','primary','check','accepted')}</footer>`)
     modal.querySelector('form').dataset.target=n.id
     modal.querySelector('[name=reason]').maxLength=200
-  } else popup(i.title,display(i)+`${i.request&&i.to===s.me?btn('回复并交付','reply','primary','',i.id):''}${i.content?btn('导出文字','export','plain','',i.id):''}${s.custom&&!i.request&&!i.replyId&&i.owner===s.me?btn('调整可见范围','visibility','outline','',i.id):''}<footer>${i.owner===s.me?btn('撤回分享','remove','plain','',i.id):''}${i.owner===s.me&&i.kind==='script'?btn('修改讲解稿','script','outline','',i.id):''}${btn('关闭资料','close','primary')}</footer>`)
+  } else popup(i.title,display(i)+`${deliveryInfo(i)}${replyActions(i)}${i.content?btn('导出文字','export','plain','',i.id):''}${s.custom&&!i.request&&!i.replyId&&i.owner===s.me?btn('调整可见范围','visibility','outline','',i.id):''}<footer>${i.owner===s.me?btn('撤回分享','remove','plain','',i.id):''}${i.owner===s.me&&i.kind==='script'?btn('修改讲解稿','script','outline','',i.id):''}${btn('关闭资料','close','primary')}</footer>`)
   await previewFile(i)
 }
 function comparison(c){
@@ -744,8 +863,8 @@ async function choose(id,role){
   try{
     const data=await api()
     s=data
-    if(config.real&&id!=='default')localStorage.setItem('ck:recent',id)
-    localStorage.setItem(config.real?'ck:active':'coknow:project',id)
+    if(config.real&&id!=='default')localStorage.setItem(localKey('recent'),id)
+    localStorage.setItem(config.real?localKey('active'):'coknow:project',id)
     stale=false;filter='all';page='home';close();clearNotice();paint();window.scrollTo(0,0)
   }catch(e){
     projectId=old;sessionStorage.demoUser=who||'ding';throw e
@@ -755,7 +874,7 @@ async function enterCreated(id,message){
   close()
   try{await choose(id,'jia');notice(message)}
   catch{
-    localStorage.setItem('ck:recent',id)
+    localStorage.setItem(localKey('recent'),id)
     await lobby()
     warn(Error(message+'，加载项目详情失败。可以从项目列表重新打开。'))
   }
@@ -838,7 +957,14 @@ async function action(key,k){
     case 'reconcile':await reconcile();break
     case 'signin':accessScreen(false);break
     case 'signup':accessScreen(true);break
-    case 'signout':await api('/api/session',{kind:'out'});localStorage.removeItem('ck:active');sessionStorage.removeItem('ck:join');location.reload();break
+    case 'signout':
+      await api('/api/session',{kind:'out'})
+      localStorage.removeItem(localKey('active'))
+      sessionStorage.removeItem(localKey('nick'))
+      sessionStorage.removeItem('ck:join')
+      localStorage.setItem('ck:session-change',String(Date.now()))
+      location.reload()
+      break
     case 'lobby':await lobby();break
     case 'kickcheck':popup('移除成员',`<p>移除 ${user(k)} 后，对方将无法进入项目。已分享的内容会留在项目中。</p><footer>${btn('取消','close','plain')}${btn('确认移除','kick','primary','',k)}</footer>`);break
     case 'kick':await change({type:'kick',id:k},'已移除');manage();break
@@ -873,6 +999,12 @@ async function action(key,k){
       shareInput=null
       break
     }
+    case 'decline':
+      popup('暂时无法提供',`<p>只有 ${user(i.owner)} 能看到你的回复。对方可以另找队友。</p>
+        <input name="id" type="hidden" value="${esc(i.id)}">${field('原因（选填）','reason','','例如，当前版本还没有完整录屏',true)}
+        ${foot('确认回复')}`,'decline')
+      modal.querySelector('[name=reason]').maxLength=150
+      break
     case 'reply':addPopup(i);break
     case 'supply':addPopup(null,s.tasks[k]);modal.querySelector('form').dataset.supply=k;break
     case 'visibility':visibility(i);break
@@ -897,10 +1029,14 @@ async function action(key,k){
       close();clearNotice()
       filter='all'
       if(stale)await load(true)
+      if(!s)return
       page=k;paint();window.scrollTo(0,0);break
     case 'close':close();if(stale)await load(true);break
     case 'refresh':await load(true);if(s)notice('已刷新');break
     case 'logout': watcher=null;delete sessionStorage.access;showLogin();break
+    case 'direct-add':addPopup(null,null,k);break
+    case 'progress-edit':progressEditor(s.tasks[k]);break
+    case 'unpublish':await change({type:'unpublish',id:s.tasks[k].id},'已停止共享进展');break
     case 'members':s.custom?manage():people();break
     case 'switch':people(true);break
     case 'switch-to':await choose(projectId,k);break
@@ -939,8 +1075,9 @@ async function action(key,k){
     case 'cancel-need':await change({type:'cancel',id:k},'已取消');break
     case 'decision':{
       const task=s.tasks.find(n=>n.id===modal.querySelector('form').dataset.target)
-      await change({type:'review',id:task.id,item:task.candidate.id,result:k,reason:modal.querySelector('input[name=reason]').value,
-        notify:modal.querySelector('input[name=notify]')?.checked},'已记录你的判断')
+      const notify=!!modal.querySelector('input[name=notify]')?.checked
+      const message=notify?'已记录并通知分享人':task.candidate.owner!==s.me?'已记录，仅自己可见':'已记录你的判断'
+      await change({type:'review',id:task.id,item:task.candidate.id,result:k,reason:modal.querySelector('input[name=reason]').value,notify},message)
       break
     }
     case 'sample':filter='all';await change({type:'sample'},'苏禾已补充模拟录屏，请按实际用途核对');break
@@ -969,12 +1106,18 @@ async function send(form){
   const type=form.dataset.do
   const values=Object.fromEntries(new FormData(form))
   switch(type){
-    case 'auth':await api('/api/session',values);localStorage.removeItem('ck:active');location.reload();return
+    case 'auth':
+      await api('/api/session',values)
+      localStorage.setItem('ck:session-change',String(Date.now()))
+      location.reload()
+      return
+    case 'decline':await change({type,...values},'已告诉请求人');return
+    case 'publish':await change({type,...values},'已更新团队进展');return
     case 'visibility':await change({type,...values},'可见范围已保存');return
     case 'join':{
       values.code=values.code.split('#join=').pop().trim()
       const {id}=await api('/api/join',values)
-      localStorage.setItem('ck:nick',values.displayName)
+      sessionStorage.setItem(localKey('nick'),values.displayName)
       await enterCreated(id,'已进入项目')
       return
     }
@@ -982,7 +1125,7 @@ async function send(form){
       busy=true
       try{
         const {id}=await api('/api/projects',values)
-        if(values.displayName)localStorage.setItem('ck:nick',values.displayName)
+        if(values.displayName)sessionStorage.setItem(localKey('nick'),values.displayName)
         await enterCreated(id,'项目已创建')
       }finally{busy=false}
       return
@@ -1033,7 +1176,10 @@ async function send(form){
     case 'remove':
     case 'answer':
     case 'edit':
-    case 'profile':await change({type,...values},type==='remove'?'已撤回':'已保存');return
+    case 'profile':
+      await change({type,...values},type==='remove'?'已撤回':'已保存')
+      if(type==='profile'&&teamSpace())sessionStorage.setItem(localKey('nick'),values.name.trim())
+      return
   }
 }
 document.addEventListener('click',e=>{
@@ -1093,6 +1239,13 @@ document.addEventListener('change',async e=>{
     }
   }
 })
+window.addEventListener('storage',e=>{
+  if(e.key==='ck:session-change'&&config?.local){
+    watcher=null;close();s=null
+    app.replaceChildren()
+    location.reload()
+  }
+})
 async function boot(){
   loading('正在打开工作空间')
   try{
@@ -1104,8 +1257,9 @@ async function boot(){
     if(init.status===401)signIn()
     else if(config.login)accessScreen()
     else if(config.real){
+      projectId='default'
       const invite=sessionStorage.getItem('ck:join')
-      const current=localStorage.getItem('ck:active')
+      const current=localStorage.getItem(localKey('active'))
       if(invite){
         await lobby()
         joinProject(invite)
@@ -1125,7 +1279,7 @@ async function boot(){
     if(!booted){
       booted=true
       setInterval(()=>{
-        if(s&&!busy&&!inFlight&&!scanning&&!document.hidden&&!stale)load().catch(warn)
+        if(s&&!busy&&!inFlight&&!scanning&&!document.hidden)load().catch(warn)
       },5500)
       setInterval(syncFolder,15000)
     }
