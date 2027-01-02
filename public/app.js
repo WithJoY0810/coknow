@@ -241,16 +241,21 @@ const scope=i=>i.to==='private'?'仅自己':i.to==='all'?'项目全员':i.to===s
 const ranges=()=>({...s.custom?{private:'仅自己'}:{},all:'全体项目成员',...recipients()})
 const localKey=kind=>'ck:'+kind+':'+(config.accountKey||'demo')
 const identity=()=>sessionStorage.getItem(localKey('nick'))||config.display||''
+function ruleExcerpt(source,line,rule,reference){
+  return `<span class="excerpt"><span><small>${source}</small><b>「${esc(line)}」</b></span><span><i>，</i><small>${rule}</small><b>「${esc(reference)}」</b><i>。</i></span></span>`
+}
 function entry(body){
   return `<main class="entry">
     <section class="welcome">
       ${brand()}
       <div class="pitch">
-        <span class="eyeline">${I('map',17)} 大学生软件项目协作</span>
         <h1>同一条规则，<br>队友理解一样吗？</h1>
-        <p>同知核对你们共享的讲解稿、文字和测试记录，找出可能让队友返工的分歧。材料够不够用，由接手的人确认。</p>
+        <p>对照项目规则和团队资料，在联调或答辩前发现分歧。</p>
+        <div class="preview">
+          <div class="spread">${I('file',17)}<strong>答辩讲解稿</strong><small>核对示例</small></div>
+          ${ruleExcerpt('讲解稿原文','提交即占位','项目规则','审核通过才占位')}
+        </div>
       </div>
-      <div class="horizon">${campus('arrival')}${bot('happy','hello')}</div>
     </section>
     <section class="gate"><div>${body}<div role="alert"></div></div></section>
   </main>`
@@ -287,17 +292,17 @@ async function lobby(){
     </aside>
     <div class="main"><header><b>我的项目</b><div class="actions">${first?actIcon('reset','lobby','刷新项目列表'):btn('加入项目','join','outline','link')+btn('新建项目','new','primary','plus')}</div></header>
     <main><div id="page-error" role="alert"></div>
-    <section class="scene">${campus('sky')}${bot('happy','mate')}
-      <div class="lead"><div class="eyeline">${I(first?'team':'clock')} ${first?'第一次使用同知':'最近打开'}</div>
-      <h1>${first?'开始一次团队协作':esc(projects[0].name)}</h1>
-      <p>${first?'放入现有材料。同知会对照当前规则，帮你在联调或录制前发现差异、找到还缺的材料。':esc(projects[0].goal||'继续核对资料，处理团队交接。')}</p>
+    <section class="scene">
+      <div class="lead"><div class="eyeline">${I(first?'team':'clock')} ${first?'工作空间':'最近打开'}</div>
+      <h1>${first?'创建或加入项目':esc(projects[0].name)}</h1>
+      <p>${first?'创建项目来核对资料、交接材料。已有邀请码可以直接加入。':esc(projects[0].goal||'继续核对资料，处理团队交接。')}</p>
       <div class="actions">${first?btn('开始创建','new','primary','plus')+btn('加入项目','join','outline','link'):btn('打开最近项目','choose','primary','arrow',projects[0].id)}</div></div>
     </section>
     ${first?'':`<div class="spread"><h2>项目列表 <small>${projects.length} 个</small></h2>${actIcon('reset','lobby','刷新项目列表')}</div>
     <div class="projectlist">${projectList}</div>`}
     <section class="try-example">
-      <span class="tile">${I('play',18)}</span><div class="grow"><h2>最后一个名额，提交时就占用吗？</h2>
-      <p>看看两种做法会把名额给谁，再判断一张截图能否同时用于 PPT 和视频。示例数据单独保存。</p></div>
+      <span class="tile">${I('play',18)}</span><div class="grow"><h2>示例项目 · 校园活动报名系统</h2>
+      <p>核对讲解稿里的名额规则，验收队友的截图和录屏。示例数据单独保存。</p></div>
       ${btn('先看示例','choose','outline','', 'default')}
     </section>
     </main></div></div>`
@@ -521,8 +526,8 @@ function recommendation(incoming,step){
   if(kind==='disputed'||c?.disputed)return ['实测记录相互矛盾，待核实',esc(testSummary(s)),btn('核对记录','why','primary','info')]
   if(kind==='reply')return [user(req.owner)+(req.delivery==='more'?' 希望你补充':' 需要你提供')+kinds[req.request.kind],
     requestedText(req),replyActions(req,true),req]
-  if(kind==='start')return ['从你手上的工作开始',
-    '已经有讲解稿或文件？添加后默认只有你能看到。还在等队友的资料？先写下需要什么。',
+  if(kind==='start')return ['添加资料或提出需求',
+    '添加资料，默认仅自己可见。也可以先写下需要队友提供的材料。',
     btn('添加第一份资料','add','primary','plus')+btn('新增需求','need','outline','inbox')]
   if(kind==='supply')return ['还缺一份'+kinds[task.kind],esc(task.title)+' 需要「'+esc(task.query)+'」。可以自己添加，也可以邀请队友一起完成。',btn('补充材料','supply','primary','',s.tasks.indexOf(task))]
   if(c) {
@@ -532,8 +537,8 @@ function recommendation(incoming,step){
       btn('对照原文','why','primary','info')]
     const fact=c.kind==='fact'
     return [esc(conflictName(c)),
-      fact?'讲解稿写着「'+esc(c.line)+'」，项目规则写着「'+esc(c.expected)+'」。':
-      '你写的是「'+esc(c.line.replace(/^.*[：:]/,''))+'」，规则是「'+esc(c.reference.replace(/^提交只代表申请，|。$/g,''))+'」。',
+      fact?ruleExcerpt('讲解稿写着',c.line,'项目规则写着',c.expected):
+        ruleExcerpt('你写的是',c.line.replace(/^.*[：:]/,''),'规则是',c.reference.replace(/^提交只代表申请，|。$/g,'')),
       btn('核对旁白','script','primary','',c.item.id)]
   }
   if(kind==='discussion')return ['名额在哪一步扣减？','两份材料分别写着提交即占位和获批才占位。先核对同一情境下的结果。',
@@ -586,19 +591,25 @@ function historyRows(){
   const evidence=[
     ['file','本版资料',sources.length+' 份可见资料 · '+ver(s.project),'浏览资料','nav','folder'],
     [found||s.discussion?'alert':compared?'check':'clock',found?'发现 '+found+' 处差异':s.discussion?'占位时机待澄清':compared?'核对项目规则':'等待核对条件',esc(comparison),'查看规则依据','why',''],
-    ['link','匹配交接材料',s.tasks.length?matches+' / '+s.tasks.length+' 项需求有候选，是否够用由你确认':'暂时没有需要匹配的用途',s.tasks.length?'查看需求':'添加需求',s.tasks.length?'history':'need','']
+    ['link','匹配交接材料',s.tasks.length?matches+' / '+s.tasks.length+' 项需求已匹配到候选资料':'暂时没有需要匹配的用途',s.tasks.length?'查看需求':'添加需求',s.tasks.length?'history':'need','']
   ]
   return evidence.map(([key,headline,summary,label,a,k])=>`<button class="step ${key}" data-act="${a}" data-key="${k}" title="${label}"><i>${I(key,16)}</i><span><strong>${headline}</strong><small>${summary}</small></span>${I('right',15)}</button>`).join('')
 }
 function historyList(){
   return s.tasks.map((n,i)=>`<div class="task"><div class="line">${tag(n.kind)}<div class="grow"><strong>${esc(n.title)}</strong><small>${esc(n.sourceLine||n.query)}</small></div><span class="status ${n.status}">${status[n.status]}</span></div><div class="taskfoot"><span>${n.previous&&n.previous.item===n.candidate?.id?esc(n.previous.reason||'已记录判断'):'等待你的确认'}</span>${btn('查看详情',n.candidate?'review':'detail','outline','',i)}</div></div>`).join('')||'<p>暂无需求。可以在交接台新增。</p>'
 }
+function materialLink(item,original=false){
+  const title=esc(item.title),label=original?'打开原文':'打开资料'
+  return `<button type="button" class="material" data-act="file" data-key="${esc(item.id)}" title="${title}" aria-label="${label} · ${title}">
+    ${original?icon(item.kind,15):I('link',14)}<span>${title}</span></button>`
+}
 function taskActions(n,i){
   const sent=outgoing(n)
   const source=handoffSource(n)
+  const file=n.candidate?materialLink(n.candidate):''
   const detail=sent?btn('查看进度','progress',n.candidate?'plain':'outline','',sent.id):''
   const review=n.candidate?btn(n.status==='accepted'?'查看确认':'核对'+kinds[n.kind],'review','outline','',i):''
-  return `<div class="taskfoot"><span>${source}</span><div class="task-actions">${detail}${review}${!detail&&!review?btn('查看需求','detail','outline','',i):''}</div></div>`
+  return `<div class="taskfoot"><div class="origin">${file}<span>${source}</span></div><div class="task-actions">${detail}${review}${!detail&&!review?btn('查看需求','detail','outline','',i):''}</div></div>`
 }
 function dashboard(){
   const p=s.project, pending=s.tasks.filter(n=>n.status!=='accepted')
@@ -610,32 +621,32 @@ function dashboard(){
   const feedback=s.feedback.filter(r=>!shown.has(r))
   const [head,sub,cta,featured]=recommendation(incoming,step)
   const done=s.tasks.length-pending.length
+  const conflict=step.kind==='conflict'&&!step.conflict?.disputed?step.conflict:null
   const first=s.custom&&!s.items.length&&!s.tasks.length&&!s.ballot
   const shots=s.demo&&!s.custom&&waiting&&s.me==='ding'
   return `<div class="spread intro">
     <div class="greeting"><h1>交接台</h1><span>${esc(p.goal||p.name)}</span></div>
     <span class="build">${ver(p)} <i></i> ${s.demo?'示例项目':s.custom?activeMembers().length+' 人协作':'小组项目'}</span></div>
-  <section class="focus ${attention?'attention':featured?'inbox':''}" aria-label="当前建议">
-    <div class="lead">
-      <div class="eyeline">${featured?I('link',16)+' 定向请求 · '+esc(featured.purpose||featured.title)+' · '+ver(featured)+btn('查看原请求','file','plain','',featured.id):
-        attention?I('alert',16)+' 规则检测 · 需要你核对':I('flag',16)+' 下一步'}</div>
-      <h2>${head}</h2><p>${sub}</p>
-      <div class="actions">${cta}${first||featured?'':btn('查看依据','why','explain','info')}</div>
-    </div>
-    <img class="handoff-art" src="/art.svg" alt="">
-  </section>
   <div class="grid board"><div class="stack">
+    <section class="focus ${attention?'attention':featured?'inbox':''}" aria-label="当前建议">
+      <div class="lead">
+        ${featured?`<div class="eyeline">${I('link',16)} 定向请求 · ${esc(featured.purpose||featured.title)} · ${ver(featured)} ${btn('查看原请求','file','plain','',featured.id)}</div>`:''}
+        ${attention?`<div class="eyeline">${I('alert',16)} 规则检测${conflict?'<span>/</span>'+materialLink(conflict.item,true):''}</div>`:''}
+        <h2>${head}</h2><p>${sub}</p>
+        <div class="actions">${cta}${first||featured?'':btn('查看依据','why','explain','info')}</div>
+      </div>
+    </section>
     ${s.ballot?questionBox():''}
     ${requests(incoming.filter(row=>row.req!==featured))}
-    ${first?`<section class="first-guide"><h2>材料会怎样交到你手里？</h2>
+    ${first?`<section class="first-guide"><h2>交接流程</h2>
       <ol>
-        <li><strong>你留下用途</strong><p>在讲解稿里写“答辩 PPT 需要登录截图”，或新增一条需求。</p></li>
-        <li><strong>同知自动匹配</strong><p>按资料类型、关键词和版本筛选。队友以后发来的资料也会匹配。</p></li>
-        <li><strong>你验看后确认</strong><p>先看原件，再决定这份资料是否够用。需要补充时，可以只联系相关队友。</p></li>
+        <li><strong>写明用途</strong><p>例如，在讲解稿中写下“答辩 PPT 需要登录截图”。</p></li>
+        <li><strong>同知自动匹配</strong><p>按类型、关键词和版本查找已有和新收到的资料。</p></li>
+        <li><strong>确认材料</strong><p>查看原件后确认是否够用，需要补充时可单独联系队友。</p></li>
       </ol></section>`:incoming.length&&!s.tasks.length?
       `<section class="panel spread"><h2>我的需求</h2>${btn('新增需求','need','outline','plus')}</section>`:
       `<section class="panel handoffs">
-      <div class="spread"><h2>我的交接 <small>${done} / ${s.tasks.length} 已确认</small></h2>${btn('新增需求','need','plain','plus')}</div>
+      <div class="spread"><h2>我的交接 <small>${s.tasks.length?`<progress aria-label="已确认" max="${s.tasks.length}" value="${done}"></progress>`:''}${done} / ${s.tasks.length} 已确认</small></h2>${btn('新增需求','need','plain','plus')}</div>
       <div class="seg">${[['all','全部'],['open','待处理'],['done','已确认']].map(([k,l])=>`<button data-act="filter" data-key="${k}" aria-pressed="${filter===k}">${l}</button>`).join('')}</div>
       ${s.tasks.map((n,i)=>filter==='all'||(filter==='done')===(n.status==='accepted')?`<div class="task">
         <div class="line">${tag(n.kind)}<div class="grow"><strong>${esc(n.title)}</strong><small>${esc(n.query)} · ${kinds[n.kind]}</small></div><span class="status ${n.status}">${n.status==='waiting'&&outgoing(n)?'已请求':status[n.status]}</span></div>
@@ -648,10 +659,9 @@ function dashboard(){
     </section>`}
     ${feedback.length?`<section class="panel"><h2>队友的反馈</h2>${feedback.slice(-3).reverse().map(r=>`<div class="sent"><small>${user(r.owner)} · ${esc(s.items.find(i=>i.id===r.item).title)} · ${status[r.result]}</small><p>${esc(r.reason)}</p></div>`).join('')}</section>`:''}
     ${s.opportunity?`<section class="panel"><h2>提前准备录屏</h2><p>${user(s.opportunity.owner)} 计划测试审批流程，可以请对方顺手录下全过程。</p>${btn('查看计划','file','plain','',s.opportunity.id)}</section>`:''}
-    ${s.demo&&!s.custom?'<section class="panel"><h2>最后一个名额给谁？</h2><p>甲先提交，管理员却先审核乙。换一种占位规则，结果会改变吗？</p>'+btn('试一试两种规则','example','outline')+'</section>':''}
     </div><div class="stack rail">
-    ${first&&teamSpace()?`<section class="panel team-start"><h2>${hasPeers()?'和队友一起交接':'准备好邀请队友了？'}</h2>
-      <p>${hasPeers()?'可以指定一位队友接收资料。':'可以先自己试用，再生成一次性邀请码。邀请前不需要公开个人资料。'}</p>
+    ${first&&teamSpace()?`<section class="panel team-start"><h2>${hasPeers()?'和队友一起交接':'项目成员'}</h2>
+      <p>${hasPeers()?'可以指定一位队友接收资料。':'通过一次性邀请码加入项目。私人资料默认保留在你的账号中。'}</p>
       ${btn(hasPeers()?'查看项目成员':'邀请成员',hasPeers()?'members':'invite','outline','team')}</section>`:`<section class="panel worklog"><div class="spread"><h2>自动核对</h2>${btn('查看明细','why','plain','info')}</div><small class="engine">规则检测 · 不调用模型</small>${historyRows()}</section>`}
     ${teamSpace()&&!first?`<section class="panel team-link">
       <div class="spread"><h2>团队共享进展</h2>${btn('查看团队','nav','plain','team','team')}</div>
@@ -660,6 +670,7 @@ function dashboard(){
     <section class="panel conditions"><div class="spread"><h2>交付条件</h2>${btn('查看设置','nav','plain','','settings')}</div>
       <small>${ver(p)}${p.split?' · 允许分段录制':''}</small>
       <p>${esc(p.rule||'负责人可在项目设置中填写需要核对的规则。')}</p>
+      ${s.demo&&!s.custom?`<div class="rule-demo"><strong>最后一个名额给谁？</strong><p>甲先提交，乙先通过审核。</p>${btn('试一试两种规则','example','outline','swap')}</div>`:''}
     </section>
     </div></div>`
 }

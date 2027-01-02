@@ -21,7 +21,7 @@ node server.mjs
 
 ![同知交接台。讲解稿与规则有一处差异，答辩截图待确认，视频仍缺录屏。](docs/media/workspace.png)
 
-图为 v0.6.4 内置示例，人物和材料均为虚构。[查看窄屏界面](docs/media/workspace-mobile.png) · [查看版本变化](docs/CHANGELOG.md)
+图为内置示例，人物和材料均为虚构。[查看旁白核对面板](docs/media/script-review.png) · [查看窄屏界面](docs/media/workspace-mobile.png) · [查看版本变化](docs/CHANGELOG.md)
 
 ## 能力与范围
 
